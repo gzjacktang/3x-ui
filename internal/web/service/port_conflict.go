@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"strings"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
@@ -87,11 +88,68 @@ func inboundTransports(protocol model.Protocol, streamSettings, settings string)
 	return bits
 }
 
-func listenOverlaps(a, b string) bool {
-	if isAnyListen(a) || isAnyListen(b) {
+type bindAddr struct {
+	listen string
+	v6only bool
+}
+
+var loopbackBind = bindAddr{listen: "127.0.0.1"}
+
+func inboundBindAddr(ib *model.Inbound) bindAddr {
+	return bindAddr{listen: ib.Listen, v6only: streamV6Only(ib.StreamSettings)}
+}
+
+func streamV6Only(streamSettings string) bool {
+	if !strings.Contains(streamSettings, "v6only") {
+		return false
+	}
+	var stream struct {
+		Sockopt struct {
+			V6Only bool `json:"v6only"`
+		} `json:"sockopt"`
+	}
+	_ = json.Unmarshal([]byte(streamSettings), &stream)
+	return stream.Sockopt.V6Only
+}
+
+func bindAddrOverlaps(a, b bindAddr) bool {
+	if a.listen == b.listen {
 		return true
 	}
-	return a == b
+	familiesA, wildcardA, okA := bindFamilies(a)
+	familiesB, wildcardB, okB := bindFamilies(b)
+	if !okA || !okB {
+		return wildcardA || wildcardB
+	}
+	return (wildcardA || wildcardB) && familiesA&familiesB != 0
+}
+
+type addrFamily uint8
+
+const (
+	familyIPv4 addrFamily = 1 << iota
+	familyIPv6
+)
+
+func bindFamilies(a bindAddr) (families addrFamily, wildcard, ok bool) {
+	if isAnyListen(a.listen) {
+		if a.v6only {
+			return familyIPv6, true, true
+		}
+		return familyIPv4 | familyIPv6, true, true
+	}
+	ip := net.ParseIP(a.listen)
+	if ip == nil {
+		return 0, false, false
+	}
+	if ip.To4() != nil {
+		return familyIPv4, false, true
+	}
+	return familyIPv6, false, true
+}
+
+func listenOverlaps(a, b string) bool {
+	return bindAddrOverlaps(bindAddr{listen: a}, bindAddr{listen: b})
 }
 
 func isAnyListen(s string) bool {
@@ -99,31 +157,42 @@ func isAnyListen(s string) bool {
 }
 
 type portConflictDetail struct {
-	InboundID  int
-	Remark     string
-	Tag        string
-	Listen     string
-	Port       int
-	Transports transportBits
+	InboundID     int
+	Remark        string
+	Tag           string
+	Listen        string
+	Port          int
+	PanelListener string
+	Transports    transportBits
 }
 
-// String renders the detail as a single-line, user-facing summary.
-func (d *portConflictDetail) String() string {
-	name := d.Remark
+func inboundLabel(remark, tag string, id int) string {
+	name := remark
 	if name == "" {
-		name = d.Tag
+		name = tag
 	}
-	if name == "" {
-		name = fmt.Sprintf("#%d", d.InboundID)
-	} else if d.InboundID > 0 {
-		name = fmt.Sprintf("'%s' (#%d)", name, d.InboundID)
-	} else {
-		// reserved/system inbounds (e.g. the Xray API) have no DB id.
-		name = fmt.Sprintf("'%s'", name)
+	switch {
+	case name == "":
+		return fmt.Sprintf("#%d", id)
+	case id > 0:
+		return fmt.Sprintf("'%s' (#%d)", name, id)
 	}
-	listen := d.Listen
+	return fmt.Sprintf("'%s'", name)
+}
+
+func listenLabel(listen string) string {
 	if isAnyListen(listen) {
-		listen = "*"
+		return "*"
+	}
+	return listen
+}
+
+func (d *portConflictDetail) String() string {
+	name := inboundLabel(d.Remark, d.Tag, d.InboundID)
+	listen := listenLabel(d.Listen)
+	if d.PanelListener != "" {
+		return fmt.Sprintf("port %d (%s) already used by this panel's own %s on %s",
+			d.Port, transportTagSuffix(d.Transports), d.PanelListener, listen)
 	}
 	return fmt.Sprintf("port %d (%s) already used by inbound %s on %s",
 		d.Port, transportTagSuffix(d.Transports), name, listen)
@@ -166,13 +235,21 @@ func (s *InboundService) checkPortConflict(inbound *model.Inbound, ignoreId int)
 	// port twice (#5304). Nodes run their own Xray, so this only applies to
 	// the local panel.
 	if inbound.NodeID == nil && inbound.Port == reservedAPIPort() &&
-		newBits&transportTCP != 0 && listenOverlaps("127.0.0.1", inbound.Listen) {
+		newBits&transportTCP != 0 && bindAddrOverlaps(loopbackBind, inboundBindAddr(inbound)) {
 		return &portConflictDetail{
 			Tag:        "api",
 			Listen:     "127.0.0.1",
 			Port:       inbound.Port,
 			Transports: transportTCP,
 		}, nil
+	}
+
+	listeners, err := livePanelListeners()
+	if err != nil {
+		return nil, err
+	}
+	if held := panelListenerClaiming(listeners, inbound); held != nil {
+		return held.conflict(), nil
 	}
 
 	db := database.GetDB()
@@ -190,7 +267,7 @@ func (s *InboundService) checkPortConflict(inbound *model.Inbound, ignoreId int)
 		if !sameNode(c.NodeID, inbound.NodeID) {
 			continue
 		}
-		if !listenOverlaps(c.Listen, inbound.Listen) {
+		if !bindAddrOverlaps(inboundBindAddr(c), inboundBindAddr(inbound)) {
 			continue
 		}
 		existingBits := inboundTransports(c.Protocol, c.StreamSettings, c.Settings)

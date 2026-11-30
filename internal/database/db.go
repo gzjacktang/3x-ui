@@ -1784,3 +1784,24 @@ func ValidateSQLiteDB(dbPath string) error {
 	}
 	return nil
 }
+
+func ReadSQLiteInboundsAndSettings(dbPath string) ([]*model.Inbound, []model.Setting, error) {
+	gdb, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		return nil, nil, err
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer sqlDB.Close()
+	var inbounds []*model.Inbound
+	if err := gdb.Order("id").Find(&inbounds).Error; err != nil {
+		return nil, nil, err
+	}
+	var settings []model.Setting
+	if err := gdb.Find(&settings).Error; err != nil {
+		return nil, nil, err
+	}
+	return inbounds, settings, nil
+}

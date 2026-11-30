@@ -39,6 +39,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // Compiled once at package load: GetTraffic runs on every traffic-stats tick,
@@ -144,35 +145,54 @@ func (x *XrayAPI) Close() {
 // for example while the process restart lock is held.
 const handlerRPCTimeout = 10 * time.Second
 
-// AddInbound adds a new inbound configuration to the Xray core via gRPC.
-func (x *XrayAPI) AddInbound(inbound []byte) (err error) {
-	defer recoverConfigPanic(&err)
-	if x.HandlerServiceClient == nil {
-		return common.NewError("xray HandlerServiceClient is not initialized")
-	}
-	client := *x.HandlerServiceClient
+const maxAPIRequestBytes = 4 << 20
 
+var ErrAPIRequestTooLarge = errors.New("request exceeds the xray API message limit")
+
+func buildAddInboundRequest(inbound []byte) (_ *command.AddInboundRequest, err error) {
+	defer recoverConfigPanic(&err)
 	ensureXrayAssetLocation()
 	conf := new(conf.InboundDetourConfig)
 	err = json.Unmarshal(inbound, conf)
 	if err != nil {
 		logger.Debug("Failed to unmarshal inbound:", err)
-		return err
+		return nil, err
 	}
 	if err := checkUntrustedBuildInput(conf.StreamSetting, inbound); err != nil {
-		return err
+		return nil, err
 	}
 	localizeNoiseScripts(conf.StreamSetting)
 	config, err := conf.Build()
 	if err != nil {
 		logger.Debug("Failed to build inbound Detur:", err)
+		return nil, err
+	}
+	request := &command.AddInboundRequest{Inbound: config}
+	if size := proto.Size(request); size > maxAPIRequestBytes {
+		return nil, fmt.Errorf("%w: inbound %q takes %d bytes of the %d the core reads", ErrAPIRequestTooLarge, conf.Tag, size, maxAPIRequestBytes)
+	}
+	return request, nil
+}
+
+func CheckAddInbound(inbound []byte) error {
+	_, err := buildAddInboundRequest(inbound)
+	return err
+}
+
+func (x *XrayAPI) AddInbound(inbound []byte) (err error) {
+	if x.HandlerServiceClient == nil {
+		return common.NewError("xray HandlerServiceClient is not initialized")
+	}
+	client := *x.HandlerServiceClient
+
+	request, err := buildAddInboundRequest(inbound)
+	if err != nil {
 		return err
 	}
-	inboundConfig := command.AddInboundRequest{Inbound: config}
 
 	ctx, cancel := context.WithTimeout(context.Background(), handlerRPCTimeout)
 	defer cancel()
-	_, err = client.AddInbound(ctx, &inboundConfig)
+	_, err = client.AddInbound(ctx, request)
 
 	return err
 }

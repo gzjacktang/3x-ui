@@ -989,6 +989,9 @@ func (s *ServerService) ImportDB(file multipart.File) error {
 	if err = database.PrepareSQLiteForMigration(tempPath); err != nil {
 		return common.NewErrorf("This file cannot be imported: %v", err)
 	}
+	if err = checkSQLiteRestoreListeners(tempPath); err != nil {
+		return err
+	}
 
 	xrayStopped := true
 	defer func() {
@@ -1255,6 +1258,9 @@ func (s *ServerService) restorePostgresDump(file multipart.File) error {
 	if err := checkPgRestoreCanRead(bin, tempPath); err != nil {
 		return err
 	}
+	if err := checkPgDumpRestoreListeners(bin, tempPath); err != nil {
+		return err
+	}
 
 	xrayStopped := true
 	defer func() {
@@ -1324,6 +1330,9 @@ func (s *ServerService) migrateSQLiteIntoPostgres(file multipart.File, isSQLDump
 	}
 	if err := database.PrepareSQLiteForMigration(dbPath); err != nil {
 		return common.NewErrorf("This file cannot be imported: %v", err)
+	}
+	if err := checkSQLiteRestoreListeners(dbPath); err != nil {
+		return err
 	}
 
 	xrayStopped := true

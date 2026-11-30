@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -965,14 +966,30 @@ func (s *XrayService) RestartXray(isForce bool) error {
 	if s.IsXrayRunning() {
 		configUnchanged := p.GetConfig().Equals(xrayConfig)
 		if !isForce && configUnchanged && !isNeedXrayRestart.Load() {
+			result = ""
 			logger.Debug("It does not need to restart Xray")
 			return nil
 		}
+		conflicts := bindConflicts(xrayConfig, p.GetConfig())
+		if len(conflicts) == 0 {
+			conflicts = unbindableSockets(xrayConfig, p.GetConfig())
+		}
+		if len(conflicts) > 0 {
+			refused := fmt.Sprintf("config refused: %s", conflicts[0])
+			for _, conflict := range conflicts {
+				logger.Error("xray config refused:", conflict.String())
+			}
+			result = refused
+			return fmt.Errorf("xray %s", refused)
+		}
 		if !isForce && !configUnchanged && s.tryHotApply(xrayConfig) {
+			result = ""
 			logger.Info("Xray config changes applied through the core API, no restart needed")
 			return nil
 		}
 		_ = p.Stop()
+	} else if conflicts := bindConflicts(xrayConfig, nil); len(conflicts) > 0 {
+		logger.Warning("xray config may not start:", conflicts[0].String())
 	}
 
 	p = xray.NewProcess(xrayConfig)

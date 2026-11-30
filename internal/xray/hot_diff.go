@@ -125,6 +125,10 @@ func diffInbounds(oldCfg, newCfg *Config, diff *HotDiff) bool {
 			logger.Debug("hot diff: inbound [", oldIb.Tag, "] carries a reverse-tagged client, forcing a full restart instead of a hot swap")
 			return false
 		}
+		if exists && (InboundUsesTproxy(oldIb) || InboundUsesTproxy(newIb)) {
+			logger.Debug("hot diff: inbound [", oldIb.Tag, "] is a TPROXY target, forcing a full restart instead of a hot swap")
+			return false
+		}
 		if exists && diffInboundUsers(oldIb, newIb, diff) {
 			continue
 		}
@@ -143,6 +147,10 @@ func diffInbounds(oldCfg, newCfg *Config, diff *HotDiff) bool {
 			continue
 		}
 		if newIb.Tag == apiTag || newIb.Tag == "api" {
+			return false
+		}
+		if InboundUsesTproxy(newIb) {
+			logger.Debug("hot diff: new inbound [", newIb.Tag, "] is a TPROXY target, forcing a full restart instead of a hot add")
 			return false
 		}
 		raw, err := json.Marshal(newIb)
@@ -496,4 +504,19 @@ func apiTagFromConfig(api json_util.RawMessage) string {
 		return parsed.Tag
 	}
 	return "api"
+}
+
+func InboundUsesTproxy(ib *InboundConfig) bool {
+	if ib == nil || len(ib.StreamSettings) == 0 {
+		return false
+	}
+	var stream struct {
+		Sockopt struct {
+			Tproxy string `json:"tproxy"`
+		} `json:"sockopt"`
+	}
+	if err := json.Unmarshal(ib.StreamSettings, &stream); err != nil {
+		return false
+	}
+	return stream.Sockopt.Tproxy != "" && stream.Sockopt.Tproxy != "off"
 }

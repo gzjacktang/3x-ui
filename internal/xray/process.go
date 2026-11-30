@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -296,16 +297,48 @@ func (p *Process) GetAPIPort() int {
 	return p.apiPort
 }
 
-// GetConfig returns the configuration used by the Xray process.
 func (p *Process) GetConfig() *Config {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	return p.config
 }
 
-// SetConfig replaces the stored configuration snapshot after the running
-// process has been reconciled with it through the gRPC API (hot apply), so
-// later change detection compares against what is actually running.
 func (p *Process) SetConfig(config *Config) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.config = config
+}
+
+func (p *Process) PutInbound(inbound *InboundConfig) {
+	if inbound == nil {
+		return
+	}
+	p.editInbounds(func(inbounds []InboundConfig) []InboundConfig {
+		for i := range inbounds {
+			if inbounds[i].Tag == inbound.Tag {
+				inbounds[i] = *inbound
+				return inbounds
+			}
+		}
+		return append(inbounds, *inbound)
+	})
+}
+
+func (p *Process) DropInbound(tag string) {
+	p.editInbounds(func(inbounds []InboundConfig) []InboundConfig {
+		return slices.DeleteFunc(inbounds, func(inbound InboundConfig) bool { return inbound.Tag == tag })
+	})
+}
+
+func (p *Process) editInbounds(edit func([]InboundConfig) []InboundConfig) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.config == nil {
+		return
+	}
+	next := *p.config
+	next.InboundConfigs = edit(slices.Clone(p.config.InboundConfigs))
+	p.config = &next
 }
 
 // GetOnlineClients returns the union of locally-online clients and
