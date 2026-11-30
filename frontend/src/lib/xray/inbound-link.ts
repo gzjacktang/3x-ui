@@ -14,6 +14,7 @@ import type { XHttpStreamSettings } from '@/schemas/protocols/stream/xhttp';
 import { getHeaderValue } from './headers';
 import { canEnableTlsFlow } from './protocol-capabilities';
 import { deriveSpiderX } from './spider-x';
+import { resolveXmuxExclusivity } from './stream-wire-normalize';
 
 // Share-link generators. Each per-protocol fn takes a typed inbound plus
 // client overrides and returns a URL (or '' when the protocol doesn't
@@ -74,16 +75,26 @@ function buildXhttpExtra(xhttp: XHttpStreamSettings | undefined): Record<string,
     'uplinkDataPlacement',
     'uplinkDataKey',
     'scMaxEachPostBytes',
+    'scMinPostsIntervalMs',
   ] as const;
-  // Values matching xray-core's own defaults stay off the wire — old panels
-  // seeded them into every config and the literal values are a DPI
-  // fingerprint (#5141). Mirrors the sub service's filter.
   const coreDefaults: Partial<Record<(typeof stringFields)[number], string>> = {
     scMaxEachPostBytes: '1000000',
+    scMinPostsIntervalMs: '30',
   };
   for (const k of stringFields) {
     const v = xhttp[k];
     if (typeof v === 'string' && v.length > 0 && v !== coreDefaults[k]) extra[k] = v;
+  }
+
+  if (xhttp.xmux && Object.keys(xhttp.xmux).length > 0) {
+    extra.xmux = resolveXmuxExclusivity(xhttp.xmux);
+  }
+  if (xhttp.downloadSettings && Object.keys(xhttp.downloadSettings).length > 0) {
+    extra.downloadSettings = xhttp.downloadSettings;
+  }
+  if (xhttp.noGRPCHeader) extra.noGRPCHeader = true;
+  if (xhttp.uplinkChunkSize && xhttp.uplinkChunkSize !== '0') {
+    extra.uplinkChunkSize = xhttp.uplinkChunkSize;
   }
 
   // Headers on the wire are a record; emit them as a map upstream's

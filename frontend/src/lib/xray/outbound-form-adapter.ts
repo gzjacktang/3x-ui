@@ -1,4 +1,4 @@
-import { XHttpXmuxSchema } from '@/schemas/protocols/stream/xhttp';
+import { flattenXhttpExtra } from '@/schemas/protocols/stream/xhttp';
 import { OutboundDomainStrategySchema } from '@/schemas/protocols/outbound';
 import { dropEmptyFinalMask, normalizeStreamSettingsForWire } from '@/lib/xray/stream-wire-normalize';
 import { Wireguard } from '@/utils';
@@ -441,8 +441,6 @@ export interface RawOutboundRow {
   mux?: unknown;
 }
 
-const XMUX_DEFAULTS = XHttpXmuxSchema.parse({});
-
 function hydrateStreamForm(stream: Raw): OutboundStreamFormValues {
   const next = { ...stream };
   if (typeof next.method === 'string' && next.method !== '') {
@@ -451,11 +449,11 @@ function hydrateStreamForm(stream: Raw): OutboundStreamFormValues {
   delete next.method;
   const xh = next.xhttpSettings;
   if (xh && typeof xh === 'object' && !Array.isArray(xh)) {
-    const xhttp = { ...(xh as Raw) };
+    const xhttp = flattenXhttpExtra(xh as Raw);
     const xmux = xhttp.xmux;
     if (xmux && typeof xmux === 'object' && !Array.isArray(xmux)) {
       xhttp.enableXmux = true;
-      xhttp.xmux = { ...XMUX_DEFAULTS, ...(xmux as Raw) };
+      xhttp.xmux = { ...(xmux as Raw) };
     }
     next.xhttpSettings = xhttp;
   }

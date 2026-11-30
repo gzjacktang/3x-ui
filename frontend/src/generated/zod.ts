@@ -6,6 +6,12 @@ export type OnlineAPISupport = z.infer<typeof OnlineAPISupportSchema>;
 export const ProtocolSchema = z.string();
 export type Protocol = z.infer<typeof ProtocolSchema>;
 
+export const addrFamilySchema = z.number().int();
+export type addrFamily = z.infer<typeof addrFamilySchema>;
+
+export const settingLookupSchema = z.unknown();
+export type settingLookup = z.infer<typeof settingLookupSchema>;
+
 export const staticEgressResolverSchema = z.string();
 export type staticEgressResolver = z.infer<typeof staticEgressResolverSchema>;
 

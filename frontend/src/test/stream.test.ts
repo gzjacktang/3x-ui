@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from 'vitest';
 
+import { xhttpUplinkMethods } from '@/schemas/protocols/stream/xhttp';
 import { NetworkSettingsSchema } from '@/schemas/protocols';
 
 const streamFixtures = import.meta.glob<unknown>(
@@ -36,4 +37,12 @@ describe('NetworkSettingsSchema method alias', () => {
     const parsed = NetworkSettingsSchema.parse({ method: 'grpc', network: 'tcp', grpcSettings: {} });
     expect((parsed as { network?: string }).network).toBe('grpc');
   });
+});
+
+it('offers HEAD only for discrete packet uploads', () => {
+  for (const mode of ['packet-up', 'stream-up', 'auto', 'stream-one']) {
+    expect(xhttpUplinkMethods(mode).find(({ value }) => value === 'HEAD')?.disabled).toBe(
+      mode !== 'packet-up',
+    );
+  }
 });

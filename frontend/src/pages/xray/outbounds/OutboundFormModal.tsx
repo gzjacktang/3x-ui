@@ -21,7 +21,7 @@ import {
   rawOutboundToFormValues,
 } from '@/lib/xray/outbound-form-adapter';
 import { parseOutboundLink } from '@/lib/xray/outbound-link-parser';
-import { XMUX_FRESH_DEFAULTS } from '@/schemas/protocols/stream/xhttp';
+import { XHttpChunkSizeSchema, XMUX_FRESH_DEFAULTS } from '@/schemas/protocols/stream/xhttp';
 import {
   OutboundFormBaseSchema,
   type OutboundFormValues,
@@ -327,6 +327,15 @@ export default function OutboundFormModal({
     } else {
       if (!(await methods.trigger())) return;
       values = methods.getValues();
+    }
+    if (values.streamSettings?.network === 'xhttp') {
+      const result = XHttpChunkSizeSchema.safeParse(
+        values.streamSettings.xhttpSettings?.uplinkChunkSize,
+      );
+      if (!result.success) {
+        messageApi.error(result.error.issues[0].message);
+        return;
+      }
     }
     const tagValue = (values.tag ?? '').trim();
     if (!tagValue) {

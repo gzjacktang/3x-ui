@@ -64,6 +64,7 @@ export function FormField<T extends FieldValues = FieldValues>({
           : undefined;
         const childProps: Record<string, unknown> = {
           id: fieldId,
+          'aria-invalid': fieldState.invalid || undefined,
           [valueProp]: displayValue,
           onChange: (...args: unknown[]) => {
             const raw = normalizeAntdOnChange(args, valueProp);

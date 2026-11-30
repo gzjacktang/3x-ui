@@ -14,6 +14,7 @@ import {
   preferPublicHost,
   resolveAddr,
 } from '@/lib/xray/inbound-link';
+import { inboundFromDb } from '@/lib/xray/inbound-from-db';
 import { InboundSchema } from '@/schemas/api/inbound';
 import type { WireguardInboundSettings } from '@/schemas/protocols/inbound/wireguard';
 
@@ -729,5 +730,36 @@ describe('genVlessLink flow gating (#5322)', () => {
       flow: 'xtls-rprx-vision',
     });
     expect(new URL(link).searchParams.get('flow')).toBe('xtls-rprx-vision');
+  });
+});
+
+describe('copied XHTTP links from stored inbounds', () => {
+  it.each([
+    undefined,
+    null,
+    {},
+    { hKeepAlivePeriod: 45 },
+    { hKeepAlivePeriod: 0 },
+    { maxConcurrency: '16-32' },
+    { maxConcurrency: 8, hMaxRequestTimes: 700 },
+  ])('exports only explicitly stored XMUX settings (%j)', (xmux) => {
+    const inbound = inboundFromDb({
+      protocol: 'vless',
+      port: 443,
+      listen: '',
+      settings: {},
+      sniffing: {},
+      streamSettings: JSON.stringify({ network: 'xhttp', xhttpSettings: { path: '/up', xmux } }),
+    });
+    const url = genVlessLink({
+      inbound,
+      address: 'up.example',
+      clientId: '8c14d6f7-2e3b-4a91-9d24-3f7a6b8c1e02',
+    });
+    const params = new URL(url).searchParams;
+    expect(params.get('path')).toBe('/up');
+    const extra = JSON.parse(params.get('extra')!);
+    if (xmux && Object.keys(xmux).length) expect(extra.xmux).toEqual(xmux);
+    else expect(extra).not.toHaveProperty('xmux');
   });
 });
