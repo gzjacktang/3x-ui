@@ -18,6 +18,8 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/web/service"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 
+	xnet "github.com/xtls/xray-core/common/net"
+	"github.com/xtls/xray-core/infra/conf"
 	"gorm.io/gorm"
 )
 
@@ -139,15 +141,10 @@ func (j *CheckClientIpJob) collectFromOnlineAPI(fresh bool) (map[string]map[stri
 	return observed, sample.Process, true
 }
 
-// hasLimitIp reports whether any client carries an IP limit. It probes the
-// normalized clients table (limit_ip is synced there by SyncInbound and the
-// legacy seeder), replacing the old `settings LIKE '%limitIp%'` scan that
-// loaded and JSON-parsed every inbound's settings blob on each 10s run.
 func (j *CheckClientIpJob) hasLimitIp() bool {
-	db := database.GetDB()
-	var probe int64
-	err := db.Model(&model.ClientRecord{}).Where("limit_ip > 0").Limit(1).Count(&probe).Error
-	return err == nil && probe > 0
+	var exists bool
+	err := database.GetDB().Raw("SELECT EXISTS (SELECT 1 FROM clients WHERE limit_ip > 0)").Scan(&exists).Error
+	return err == nil && exists
 }
 
 const ipScanChunk = 400
@@ -273,9 +270,10 @@ func (j *CheckClientIpJob) loadClientIpRows(emails []string) map[string]*model.I
 // transaction, so a scan costs a handful of queries and one fsync instead of
 // several per observed email.
 type pendingBanLog struct {
-	email     string
-	keptCount int
-	entries   []IPWithTimestamp
+	email            string
+	keptCount        int
+	entries          []IPWithTimestamp
+	withholdFail2ban bool
 }
 
 func (j *CheckClientIpJob) processObserved(observed map[string]map[string]int64, enforce, observedAreLive bool) bool {
@@ -409,7 +407,11 @@ func (j *CheckClientIpJob) processObservedForProcess(observed map[string]map[str
 			} else {
 				j.bannedSeen = stagedSeen
 				for _, item := range pendingBans {
-					logger.Infof("[LIMIT_IP] Client %s: Kept %d live IPs, queued %d old IPs for fail2ban", item.email, item.keptCount, len(item.entries))
+					if item.withholdFail2ban {
+						logger.Warningf("[LIMIT_IP] Client %s: %d old IPs not queued for fail2ban, an inbound of the client accepts datagrams whose source can be forged", item.email, len(item.entries))
+					} else {
+						logger.Infof("[LIMIT_IP] Client %s: Kept %d live IPs, queued %d old IPs for fail2ban", item.email, item.keptCount, len(item.entries))
+					}
 				}
 			}
 		} else {
@@ -448,6 +450,17 @@ func cloneBannedSeen(src map[string]int64) map[string]int64 {
 }
 
 func (j *CheckClientIpJob) writePendingBanLogs(pending []pendingBanLog) error {
+	needsLogFile := false
+	for _, item := range pending {
+		if !item.withholdFail2ban && len(item.entries) > 0 {
+			needsLogFile = true
+			break
+		}
+	}
+	if !needsLogFile {
+		return nil
+	}
+
 	logIpFile, err := os.OpenFile(xray.GetIPLimitLogPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
@@ -456,6 +469,9 @@ func (j *CheckClientIpJob) writePendingBanLogs(pending []pendingBanLog) error {
 	ipLogger := log.New(logIpFile, "", log.LstdFlags)
 
 	for _, item := range pending {
+		if item.withholdFail2ban {
+			continue
+		}
 		j.disAllowedIps = make([]string, 0, len(item.entries))
 		for _, ipTime := range item.entries {
 			j.disAllowedIps = append(j.disAllowedIps, ipTime.IP)
@@ -607,15 +623,19 @@ func (j *CheckClientIpJob) updateInboundClientIpsWithSeen(tx *gorm.DB, inboundCl
 	keptLive, bannedLive := selectIpsToBan(liveIps, limitIp)
 	actionable := filterAdvancedSinceLastBanMap(seen, clientEmail, bannedLive)
 	if len(actionable) > 0 {
-		shouldCleanLog = true
 		banned = true
+		withhold := j.sourceCanBeForged(tx, clientEmail, inbound)
+		shouldCleanLog = !withhold
 
 		if deferBanLog {
 			banLog = pendingBanLog{
-				email:     clientEmail,
-				keptCount: len(keptLive),
-				entries:   actionable,
+				email:            clientEmail,
+				keptCount:        len(keptLive),
+				entries:          actionable,
+				withholdFail2ban: withhold,
 			}
+		} else if withhold {
+			logger.Warningf("[LIMIT_IP] Client %s: %d old IPs not queued for fail2ban, an inbound of the client accepts datagrams whose source can be forged", clientEmail, len(actionable))
 		} else {
 			logIpFile, err := os.OpenFile(xray.GetIPLimitLogPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 			if err != nil {
@@ -648,6 +668,54 @@ func (j *CheckClientIpJob) updateInboundClientIpsWithSeen(tx *gorm.DB, inboundCl
 	}
 
 	return shouldCleanLog, banned, banLog
+}
+
+func (j *CheckClientIpJob) sourceCanBeForged(gdb *gorm.DB, email string, resolved *model.Inbound) bool {
+	if gdb == nil {
+		gdb = database.GetDB()
+	}
+	var inbounds []*model.Inbound
+	err := gdb.Model(&model.Inbound{}).
+		Joins("JOIN client_inbounds ON client_inbounds.inbound_id = inbounds.id").
+		Joins("JOIN clients ON clients.id = client_inbounds.client_id").
+		Where("clients.email = ? AND inbounds.enable = ?", email, true).
+		Find(&inbounds).Error
+	if err != nil {
+		j.checkError(err)
+		return true
+	}
+	if len(inbounds) == 0 && resolved != nil {
+		inbounds = append(inbounds, resolved)
+	}
+	for _, inbound := range inbounds {
+		if acceptsUnverifiedSources(inbound) {
+			return true
+		}
+	}
+	return false
+}
+
+func acceptsUnverifiedSources(inbound *model.Inbound) bool {
+	var stream struct {
+		Method  string `json:"method"`
+		Network string `json:"network"`
+	}
+	_ = json.Unmarshal([]byte(inbound.StreamSettings), &stream)
+	if stream.Method != "" {
+		stream.Network = stream.Method
+	}
+	switch strings.ToLower(stream.Network) {
+	case "kcp", "mkcp":
+		return true
+	}
+	if inbound.Protocol != model.Shadowsocks {
+		return false
+	}
+	var settings struct {
+		Network *conf.NetworkList `json:"network"`
+	}
+	_ = json.Unmarshal([]byte(inbound.Settings), &settings)
+	return xnet.HasNetwork(settings.Network.Build(), xnet.Network_UDP)
 }
 
 func filterAdvancedSinceLastBanMap(seen *map[string]int64, email string, banned []IPWithTimestamp) []IPWithTimestamp {

@@ -15,17 +15,22 @@ import (
 // against the configured domain. Requests from unauthorized domains are rejected
 // with HTTP 403 Forbidden status.
 func DomainValidatorMiddleware(domain string) gin.HandlerFunc {
+	domain = normalizeHost(domain)
 	return func(c *gin.Context) {
 		host := c.Request.Host
 		if colonIndex := strings.LastIndex(host, ":"); colonIndex != -1 {
 			host, _, _ = net.SplitHostPort(c.Request.Host)
 		}
 
-		if host != domain {
+		if normalizeHost(host) != domain {
 			c.AbortWithStatus(http.StatusForbidden)
 			return
 		}
 
 		c.Next()
 	}
+}
+
+func normalizeHost(host string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 }

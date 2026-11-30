@@ -183,22 +183,14 @@ install_base() {
     esac
 }
 
+# Delegate only to releases that can honor and persist the administrator's choice.
 setup_fail2ban() {
-    if [[ -n "${XUI_ENABLE_FAIL2BAN+x}" && "${XUI_ENABLE_FAIL2BAN}" != "true" ]]; then
-        echo -e "${yellow}XUI_ENABLE_FAIL2BAN=${XUI_ENABLE_FAIL2BAN}, skipping Fail2ban auto-setup.${plain}"
+    if [[ ! -x /usr/bin/x-ui ]] || ! grep -Fq 'setup_fail2ban_for_lifecycle()' /usr/bin/x-ui; then
+        echo -e "${yellow}This release does not support the persistent IP Limit setup policy. Skipping automatic setup.${plain}"
         return 0
     fi
-
-    if [[ ! -x /usr/bin/x-ui ]]; then
-        echo -e "${yellow}x-ui CLI not found; skipping Fail2ban auto-setup.${plain}"
-        return 0
-    fi
-
-    echo -e "${green}Setting up Fail2ban for the IP Limit feature...${plain}"
-    if /usr/bin/x-ui setup-fail2ban; then
-        echo -e "${green}Fail2ban setup complete.${plain}"
-    else
-        echo -e "${yellow}Fail2ban setup did not finish; IP Limit stays disabled until you run 'x-ui' and open the IP Limit menu. Continuing.${plain}"
+    if ! /usr/bin/x-ui setup-fail2ban update; then
+        echo -e "${yellow}Fail2ban setup did not finish. Use the IP Limit menu to check its configuration.${plain}"
     fi
     return 0
 }
@@ -417,6 +409,7 @@ update_x-ui() {
     # No service starts until all schema and settings work has completed.
     "$xui_folder/x-ui" migrate || _fail "Database migration failed; x-ui remains stopped."
     config_after_update || _fail "Cannot finish panel settings; x-ui remains stopped."
+    setup_fail2ban
     if [[ "$release" == "alpine" ]]; then
         cp "$candidate/$unit_name" /etc/init.d/x-ui && chmod 755 /etc/init.d/x-ui ||
             _fail "Cannot install the Alpine service script."
@@ -427,7 +420,6 @@ update_x-ui() {
         systemctl daemon-reload && systemctl enable x-ui && systemctl start x-ui ||
             _fail "Cannot start x-ui."
     fi
-    setup_fail2ban
     echo "x-ui $tag_version update finished."
 }
 

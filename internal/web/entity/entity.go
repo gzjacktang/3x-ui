@@ -6,6 +6,7 @@ import (
 	"net"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 )
@@ -85,7 +86,31 @@ func pathHasForbiddenChar(s string) bool {
 	return false
 }
 
+func normalizeDomain(name, value string) (string, error) {
+	domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(value)), ".")
+	if domain == "" || net.ParseIP(domain) != nil {
+		return domain, nil
+	}
+	if strings.ContainsAny(domain, ":/@[]?#\\") || strings.IndexFunc(domain, unicode.IsSpace) >= 0 {
+		return "", common.NewErrorf("%s must be a bare host name without scheme, port or path: %s", name, value)
+	}
+	return domain, nil
+}
+
 func (s *AllSetting) CheckValid() error {
+	for _, d := range []struct {
+		name  string
+		value *string
+	}{
+		{"web domain", &s.WebDomain},
+	} {
+		domain, err := normalizeDomain(d.name, *d.value)
+		if err != nil {
+			return err
+		}
+		*d.value = domain
+	}
+
 	if s.WebListen != "" {
 		ip := net.ParseIP(s.WebListen)
 		if ip == nil {

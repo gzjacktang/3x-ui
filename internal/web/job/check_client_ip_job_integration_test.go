@@ -395,27 +395,147 @@ func TestGetInboundByEmailRejectsSubstringFallbackMatch(t *testing.T) {
 	}
 }
 
-// hasLimitIp gates every 10s scan on the normalized clients table: a bare
-// "limitIp":0 in settings JSON (which the old LIKE scan matched and parsed)
-// must not enable enforcement, while a single clients.limit_ip > 0 row must.
 func TestHasLimitIp_ProbesClientRecords(t *testing.T) {
 	setupIntegrationDB(t)
-	j := &CheckClientIpJob{}
+	checkLimitIpProbe(t)
+}
 
-	if j.hasLimitIp() {
-		t.Fatal("hasLimitIp = true on an empty database")
+func checkLimitIpProbe(t *testing.T) {
+	t.Helper()
+	j := &CheckClientIpJob{}
+	db := database.GetDB()
+
+	expect := func(state string, want bool) {
+		t.Helper()
+		if got := j.hasLimitIp(); got != want {
+			t.Fatalf("%s: hasLimitIp = %t, want %t", state, got, want)
+		}
 	}
+	expect("empty clients table", false)
 
 	seedLinkedInboundWithClient(t, "no-limit", "nolimit@example.com", 0)
-	if j.hasLimitIp() {
-		t.Fatal("hasLimitIp = true with only limit_ip=0 clients")
+	expect("only zero limits", false)
+
+	const email = "disabled@example.com"
+	if err := db.Model(&model.ClientRecord{}).Create(map[string]any{
+		"email": email, "limit_ip": -1, "enable": false,
+	}).Error; err != nil {
+		t.Fatalf("seed disabled client: %v", err)
+	}
+	expect("zero and negative limits", false)
+
+	setLimit := func(limit any) {
+		t.Helper()
+		if err := db.Model(&model.ClientRecord{}).Where("email = ?", email).Update("limit_ip", limit).Error; err != nil {
+			t.Fatalf("set limit to %v: %v", limit, err)
+		}
+	}
+	setLimit(nil)
+	expect("NULL and zero limits", false)
+	setLimit(2)
+	expect("positive limit for a disabled, unattached client", true)
+	setLimit(0)
+	expect("last positive limit removed", false)
+	setLimit(2)
+	expect("positive limit restored", true)
+
+	if err := database.CloseDB(); err != nil {
+		t.Fatal(err)
+	}
+	expect("database read error after a positive result", false)
+}
+
+const (
+	rawStreamForTest      = `{"network":"tcp","security":"none"}`
+	shadowsocksUDPForTest = `{"method":"2022-blake3-aes-256-gcm","network":"tcp,udp","clients":[{"email":"mallory","limitIp":1,"enable":true}]}`
+)
+
+func TestPublishBans_WithholdsAddressesOnlyADatagramVouchesFor(t *testing.T) {
+	const email, forged = "mallory", "192.0.2.77"
+	for _, tc := range []struct {
+		name      string
+		second    *model.Inbound
+		wantInLog bool
+	}{
+		{"only a TCP inbound", nil, true},
+		{"also on Shadowsocks with UDP", &model.Inbound{Enable: true}, false},
+		{"Shadowsocks with UDP is disabled", &model.Inbound{Enable: false}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupIntegrationDB(t)
+			db := database.GetDB()
+			inbound := seedLinkedInboundWithClient(t, "inbound-vless", email, 1)
+			if tc.second != nil {
+				tc.second.Tag, tc.second.Port, tc.second.Protocol = "inbound-ss", 4322, model.Shadowsocks
+				tc.second.Settings, tc.second.StreamSettings = shadowsocksUDPForTest, rawStreamForTest
+				if err := db.Create(tc.second).Error; err != nil {
+					t.Fatalf("seed second inbound: %v", err)
+				}
+				var client model.ClientRecord
+				if err := db.Where("email = ?", email).First(&client).Error; err != nil {
+					t.Fatalf("read client: %v", err)
+				}
+				if err := db.Create(&model.ClientInbound{ClientId: client.Id, InboundId: tc.second.Id}).Error; err != nil {
+					t.Fatalf("link second inbound: %v", err)
+				}
+			}
+
+			now := time.Now().Unix()
+			row := seedClientIps(t, email, []IPWithTimestamp{{IP: forged, Timestamp: now - 5}})
+			live := []IPWithTimestamp{{IP: forged, Timestamp: now - 5}, {IP: "203.0.113.4", Timestamp: now}}
+			_, overLimit := NewCheckClientIpJob().updateInboundClientIps(db, row, inbound, email, 1, live, true, true)
+
+			if !overLimit {
+				t.Error("the client is over its limit and must still be disconnected")
+			}
+			body, _ := os.ReadFile(readIpLimitLogPath())
+			if got := contains(string(body), forged); got != tc.wantInLog {
+				t.Errorf("older address in the fail2ban log = %v, want %v:\n%s", got, tc.wantInLog, body)
+			}
+		})
+	}
+}
+
+func TestPublishBans_ClientOutsideTheRelationIsJudgedByItsResolvedInbound(t *testing.T) {
+	setupIntegrationDB(t)
+	const email, forged = "mallory", "192.0.2.77"
+	inbound := seedInboundOnlyWithClient(t, "inbound-ss", email, 1)
+	inbound.Protocol, inbound.Settings, inbound.StreamSettings = model.Shadowsocks, shadowsocksUDPForTest, rawStreamForTest
+
+	now := time.Now().Unix()
+	row := seedClientIps(t, email, []IPWithTimestamp{{IP: forged, Timestamp: now - 5}})
+	live := []IPWithTimestamp{{IP: forged, Timestamp: now - 5}, {IP: "203.0.113.4", Timestamp: now}}
+	_, overLimit := NewCheckClientIpJob().updateInboundClientIps(database.GetDB(), row, inbound, email, 1, live, true, true)
+	if !overLimit {
+		t.Error("the client is over its limit and must still be disconnected")
 	}
 
-	limited := &model.ClientRecord{Email: "limited@example.com", LimitIP: 2}
-	if err := database.GetDB().Create(limited).Error; err != nil {
-		t.Fatalf("seed limited client: %v", err)
+	if body, _ := os.ReadFile(readIpLimitLogPath()); contains(string(body), forged) {
+		t.Errorf("an address only a datagram vouches for was written for fail2ban:\n%s", body)
 	}
-	if !j.hasLimitIp() {
-		t.Fatal("hasLimitIp = false with a limit_ip=2 client present")
+}
+
+func TestAcceptsUnverifiedSources(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		protocol model.Protocol
+		settings string
+		stream   string
+		want     bool
+	}{
+		{"shadowsocks tcp,udp", model.Shadowsocks, shadowsocksUDPForTest, rawStreamForTest, true},
+		{"shadowsocks network list", model.Shadowsocks, `{"network":["tcp","UDP"]}`, rawStreamForTest, true},
+		{"shadowsocks tcp", model.Shadowsocks, `{"network":"tcp"}`, rawStreamForTest, false},
+		{"shadowsocks core default", model.Shadowsocks, `{}`, rawStreamForTest, false},
+		{"vless raw", model.VLESS, `{"clients":[]}`, rawStreamForTest, false},
+		{"vless ignores settings.network", model.VLESS, `{"network":"udp"}`, rawStreamForTest, false},
+		{"vless kcp", model.VLESS, `{"clients":[]}`, `{"network":"kcp"}`, true},
+		{"vless mkcp by its newer key", model.VLESS, `{"clients":[]}`, `{"network":"tcp","method":"mKCP"}`, true},
+		{"hysteria proves the address in its QUIC handshake", model.Hysteria, `{"clients":[]}`, `{"network":"hysteria"}`, false},
+	} {
+		inbound := &model.Inbound{Protocol: tc.protocol, Settings: tc.settings, StreamSettings: tc.stream}
+		if got := acceptsUnverifiedSources(inbound); got != tc.want {
+			t.Errorf("%s: acceptsUnverifiedSources = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
