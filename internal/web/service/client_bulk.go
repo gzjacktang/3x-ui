@@ -1053,6 +1053,9 @@ func (s *ClientService) bulkDelInboundClients(
 				err1 := rt.RemoveUser(context.Background(), oldInbound, email)
 				if err1 == nil {
 					logger.Debug("Client deleted on", rt.Name(), ":", email)
+					if endDroppedClientSessions(oldInbound) {
+						res.needRestart = true
+					}
 				} else if strings.Contains(err1.Error(), fmt.Sprintf("User %s not found.", email)) {
 					logger.Debug("User is already deleted. Nothing to do more...")
 				} else {
@@ -1463,10 +1466,20 @@ func (s *ClientService) bulkSetEnable(inboundSvc *InboundService, emails []strin
 	}
 
 	needRestart := false
+	var sidecarInbounds []struct {
+		inboundId int
+		protocol  model.Protocol
+	}
 	for inboundId, ibEmails := range emailsByInbound {
 		ibRes := s.bulkSetEnableInboundClients(inboundSvc, inboundId, ibEmails, enable)
 		if ibRes.needRestart {
 			needRestart = true
+		}
+		if ibRes.sidecar != "" {
+			sidecarInbounds = append(sidecarInbounds, struct {
+				inboundId int
+				protocol  model.Protocol
+			}{inboundId: inboundId, protocol: ibRes.sidecar})
 		}
 		for email, reason := range ibRes.perEmailSkipped {
 			if _, already := skippedReasons[email]; !already {
@@ -1483,9 +1496,10 @@ func (s *ClientService) bulkSetEnable(inboundSvc *InboundService, emails []strin
 		successEmails = append(successEmails, email)
 	}
 
+	var trafficErr error
 	if len(successEmails) > 0 {
 		now := time.Now().UnixMilli()
-		if err := runSerializedTx(func(tx *gorm.DB) error {
+		trafficErr = runSerializedTx(func(tx *gorm.DB) error {
 			for _, batch := range chunkStrings(successEmails, sqlInChunk) {
 				if e := tx.Model(xray.ClientTraffic{}).Where("email IN ?", batch).Update("enable", enable).Error; e != nil {
 					return e
@@ -1496,9 +1510,13 @@ func (s *ClientService) bulkSetEnable(inboundSvc *InboundService, emails []strin
 				}
 			}
 			return nil
-		}); err != nil {
-			return result, needRestart, err
-		}
+		})
+	}
+	for _, sc := range sidecarInbounds {
+		applyBulkSidecar(inboundSvc, sc.inboundId, sc.protocol)
+	}
+	if trafficErr != nil {
+		return result, needRestart, trafficErr
 	}
 
 	result.Changed = len(successEmails)
@@ -1511,6 +1529,14 @@ func (s *ClientService) bulkSetEnable(inboundSvc *InboundService, emails []strin
 type bulkSetEnableInboundResult struct {
 	perEmailSkipped map[string]string
 	needRestart     bool
+	sidecar         model.Protocol
+}
+
+func applyBulkSidecar(inboundSvc *InboundService, inboundId int, protocol model.Protocol) {
+	defer lockInbound(inboundId).Unlock()
+	if protocol == model.MTProto {
+		inboundSvc.applyLocalMtproto(inboundId)
+	}
 }
 
 func (s *ClientService) bulkSetEnableInboundClients(inboundSvc *InboundService, inboundId int, emails []string, enable bool) bulkSetEnableInboundResult {
@@ -1641,18 +1667,12 @@ func (s *ClientService) bulkSetEnableInboundClients(inboundSvc *InboundService, 
 	if oldInbound.NodeID == nil {
 		if !push {
 			res.needRestart = true
+		} else if oldInbound.Protocol == model.MTProto {
+			res.sidecar = oldInbound.Protocol
 		} else {
 			for _, ch := range changed {
 				if enable {
-					err1 := rt.AddUser(context.Background(), oldInbound, map[string]any{
-						"email":    ch.client.Email,
-						"id":       ch.client.ID,
-						"security": ch.client.Security,
-						"flow":     ch.client.Flow,
-						"auth":     ch.client.Auth,
-						"password": ch.client.Password,
-						"cipher":   cipher,
-					})
+					err1 := rt.AddUser(context.Background(), oldInbound, coreUserFromClient(&ch.client, cipher))
 					if err1 != nil {
 						logger.Debug("Error in adding client on", rt.Name(), ":", err1)
 						res.needRestart = true
@@ -1661,6 +1681,8 @@ func (s *ClientService) bulkSetEnableInboundClients(inboundSvc *InboundService, 
 					err1 := rt.RemoveUser(context.Background(), oldInbound, ch.email)
 					if err1 != nil && !strings.Contains(err1.Error(), fmt.Sprintf("User %s not found.", ch.email)) {
 						logger.Debug("Error in removing client on", rt.Name(), ":", err1)
+						res.needRestart = true
+					} else if err1 == nil && endDroppedClientSessions(oldInbound) {
 						res.needRestart = true
 					}
 				}

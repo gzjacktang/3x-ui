@@ -38,6 +38,18 @@ func validateClientEmail(email string) error {
 	return nil
 }
 
+func validateClientsNames(clients []model.Client) error {
+	for _, client := range clients {
+		if err := validateClientEmail(client.Email); err != nil {
+			return err
+		}
+		if err := validateClientSubID(client.SubID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func validateClientSubID(subID string) error {
 	if hasForbiddenClientChar(subID) {
 		return common.NewError("client subId contains an invalid character:", subID)
@@ -441,8 +453,7 @@ func (s *ClientService) update(inboundSvc *InboundService, id int, updated model
 			Select("*").Omit("id", "created_at").Updates(merged).Error; err != nil {
 			return needRestart, err
 		}
-		if err := database.GetDB().Model(&xray.ClientTraffic{}).Where("email = ?", existing.Email).
-			Updates(map[string]any{"enable": updated.Enable, "total": updated.TotalGB, "expiry_time": updated.ExpiryTime, "reset": updated.Reset}).Error; err != nil {
+		if err := inboundSvc.UpdateClientStat(database.GetDB(), existing.Email, merged.ToClient()); err != nil {
 			return needRestart, err
 		}
 	}

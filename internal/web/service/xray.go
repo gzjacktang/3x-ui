@@ -970,15 +970,14 @@ func (s *XrayService) TestRoute(req xray.RouteTestRequest) (*xray.RouteTestResul
 	return s.xrayAPI.TestRoute(req)
 }
 
-// RestartXray reconciles the running Xray process with the current desired
-// config. When isForce is false it first tries to apply the changes through
-// the Xray gRPC API without restarting the process (inbounds, outbounds and
-// routing rules/balancers are hot-reloadable); only changes the core cannot
-// take at runtime — or a force request — stop and restart the process.
 func (s *XrayService) RestartXray(isForce bool) error {
+	return s.restartXray(isForce, false)
+}
+
+func (s *XrayService) restartXray(isForce, sessionDrop bool) error {
 	lock.Lock()
 	defer lock.Unlock()
-	logger.Debug("restart Xray, force:", isForce)
+	logger.Debug("restart Xray, force:", isForce, "sessionDrop:", sessionDrop)
 	if !isForce && isManuallyStopped.Load() {
 		return nil
 	}
@@ -991,7 +990,7 @@ func (s *XrayService) RestartXray(isForce bool) error {
 
 	if s.IsXrayRunning() {
 		configUnchanged := p.GetConfig().Equals(xrayConfig)
-		if !isForce && configUnchanged && !isNeedXrayRestart.Load() {
+		if !isForce && !sessionDrop && configUnchanged && !isNeedXrayRestart.Load() {
 			result = ""
 			logger.Debug("It does not need to restart Xray")
 			return nil
@@ -1008,7 +1007,7 @@ func (s *XrayService) RestartXray(isForce bool) error {
 			result = refused
 			return fmt.Errorf("xray %s", refused)
 		}
-		if !isForce && !configUnchanged && s.tryHotApply(xrayConfig) {
+		if !isForce && !sessionDrop && !configUnchanged && s.tryHotApply(xrayConfig) {
 			result = ""
 			logger.Info("Xray config changes applied through the core API, no restart needed")
 			return nil
@@ -1193,17 +1192,20 @@ func (s *XrayService) IsNeedRestartAndSetFalse() bool {
 	return isNeedXrayRestart.CompareAndSwap(true, false)
 }
 
-// ApplyPendingRestart consumes the need-restart flag and restarts Xray. If the
-// restart fails (for example GetXrayConfig hits a transient DB error and leaves
-// the old process running), it re-arms the flag so the next tick retries instead
-// of silently dropping the pending config change.
 func (s *XrayService) ApplyPendingRestart() {
-	if !s.IsNeedRestartAndSetFalse() {
+	needRestart := s.IsNeedRestartAndSetFalse()
+	sessionDrop := pendingXraySessionDrop.Swap(false) && s.IsXrayRunning()
+	if !needRestart && !sessionDrop {
 		return
 	}
-	if err := s.RestartXray(false); err != nil {
+	if err := s.restartXray(false, sessionDrop); err != nil {
 		logger.Error("restart xray failed:", err)
-		s.SetToNeedRestart()
+		if sessionDrop {
+			pendingXraySessionDrop.Store(true)
+		}
+		if needRestart {
+			s.SetToNeedRestart()
+		}
 	}
 }
 

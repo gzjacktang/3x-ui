@@ -55,12 +55,15 @@ func (s *InboundService) maintainTrafficLocked() (bool, bool, error) {
 	var (
 		needRestart          bool
 		disabledClientsCount int64
+		renewedMtprotoIDs    []int
 	)
 	err := database.GetDB().Transaction(func(tx *gorm.DB) error {
-		needRestart0, count, err := s.autoRenewClients(tx)
+		var err error
+		needRestart0, count, mtprotoIDs, err := s.autoRenewClientsWithSidecars(tx)
 		if err != nil {
 			return fmt.Errorf("renew clients: %w", err)
 		}
+		renewedMtprotoIDs = mtprotoIDs
 		if count > 0 {
 			logger.Debugf("%v clients renewed", count)
 		}
@@ -87,6 +90,9 @@ func (s *InboundService) maintainTrafficLocked() (bool, bool, error) {
 	})
 	if err != nil {
 		return false, false, err
+	}
+	for _, inboundID := range renewedMtprotoIDs {
+		s.applyLocalMtproto(inboundID)
 	}
 	return needRestart, disabledClientsCount > 0, nil
 }
@@ -303,17 +309,47 @@ func (s *InboundService) adjustTraffics(tx *gorm.DB, dbClientTraffics []*xray.Cl
 	return dbClientTraffics, newExpiryByEmail, nil
 }
 
+func coreUserFromClient(c *model.Client, cipher string) map[string]any {
+	return map[string]any{
+		"email":        c.Email,
+		"id":           c.ID,
+		"auth":         c.Auth,
+		"security":     c.Security,
+		"flow":         c.Flow,
+		"password":     c.Password,
+		"cipher":       cipher,
+		"publicKey":    c.PublicKey,
+		"allowedIPs":   c.AllowedIPs,
+		"preSharedKey": c.PreSharedKey,
+		"keepAlive":    keepAliveStr(c.KeepAlive),
+		"reverse":      c.Reverse,
+	}
+}
+
+func apiUserFromClient(client map[string]any, cipher string) map[string]any {
+	user := maps.Clone(client)
+	if cipher != "" {
+		user["cipher"] = cipher
+	}
+	switch seconds := user["keepAlive"].(type) {
+	case float64:
+		user["keepAlive"] = keepAliveStr(int(seconds))
+	case int:
+		user["keepAlive"] = keepAliveStr(seconds)
+	}
+	return user
+}
+
 func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
-	// check for time expired
+	needRestart, count, _, err := s.autoRenewClientsWithSidecars(tx)
+	return needRestart, count, err
+}
+
+func (s *InboundService) autoRenewClientsWithSidecars(tx *gorm.DB) (bool, int64, []int, error) {
 	var traffics []*xray.ClientTraffic
 	now := time.Now().Unix() * 1000
 	var err, err1 error
 
-	// Filter to clients that have at least one local inbound. Using
-	// client_traffics.inbound_id is wrong: it goes stale after an inbound is
-	// deleted/recreated and always points to the first inbound the client was
-	// attached to, so it could be a node inbound even when the client also has
-	// local inbounds. The email-based join through client_inbounds is authoritative.
 	err = tx.Model(xray.ClientTraffic{}).
 		Where("reset > 0 and expiry_time > 0 and expiry_time <= ?", now).
 		Where("email IN (?)", tx.Table("client_inbounds ci").
@@ -323,11 +359,10 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
 			Where("i.node_id IS NULL")).
 		Find(&traffics).Error
 	if err != nil {
-		return false, 0, err
+		return false, 0, nil, err
 	}
-	// return if there is no client to renew
 	if len(traffics) == 0 {
-		return false, 0, nil
+		return false, 0, nil, nil
 	}
 
 	var inbound_ids []int
@@ -338,10 +373,8 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
 		tag      string
 		client   map[string]any
 	}
+	var renewedMtprotoIDs []int
 
-	// Resolve the inbounds to renew through the client_inbounds link rather than
-	// client_traffics.inbound_id, which goes stale after an inbound is deleted and
-	// recreated and would otherwise skip the renew entirely.
 	renewEmails := make([]string, 0, len(traffics))
 	for _, traffic := range traffics {
 		renewEmails = append(renewEmails, traffic.Email)
@@ -353,25 +386,18 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
 			Where("clients.email IN ?", batch).
 			Distinct().
 			Pluck("client_inbounds.inbound_id", &ids).Error; err != nil {
-			return false, 0, err
+			return false, 0, nil, err
 		}
 		inbound_ids = append(inbound_ids, ids...)
 	}
-	// Dedupe so an inbound hosting N expired clients is fetched and saved once
-	// per tick instead of N times across chunk boundaries.
 	inbound_ids = uniqueInts(inbound_ids)
-	// Chunked to stay under SQLite's bind-variable limit when many inbounds
-	// are touched in a single tick.
 	for _, batch := range chunkInts(inbound_ids, sqliteMaxVars) {
 		var page []*model.Inbound
 		if err = tx.Model(model.Inbound{}).Where("id IN ?", batch).Find(&page).Error; err != nil {
-			return false, 0, err
+			return false, 0, nil, err
 		}
 		inbounds = append(inbounds, page...)
 	}
-	// Index the expired traffics by email so each client is an O(1) lookup
-	// instead of a linear scan of every expired row (O(clients × expired) per
-	// inbound, quadratic at scale). Pointers keep the in-place mutation below.
 	trafficByEmail := make(map[string]*xray.ClientTraffic, len(traffics))
 	var switchedOff []xray.ClientTraffic
 	for i := range traffics {
@@ -382,15 +408,21 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
 	}
 	lifecycleDisabled, err := lifecycleDisabledEmails(tx, switchedOff)
 	if err != nil {
-		return false, 0, err
+		return false, 0, nil, err
 	}
 	for inbound_index := range inbounds {
+		ib := inbounds[inbound_index]
 		settings := map[string]any{}
-		_ = json.Unmarshal([]byte(inbounds[inbound_index].Settings), &settings)
+		_ = json.Unmarshal([]byte(ib.Settings), &settings)
 		clients, _ := settings["clients"].([]any)
 		if len(clients) == 0 {
 			continue
 		}
+		cipher := ""
+		if ib.Protocol == model.Shadowsocks {
+			cipher, _ = settings["method"].(string)
+		}
+		restoredInInbound := false
 		for client_index := range clients {
 			c := clients[client_index].(map[string]any)
 			email, _ := c["email"].(string)
@@ -409,29 +441,35 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
 			if _, restore := lifecycleDisabled[email]; restore {
 				traffic.Enable = true
 				c["enable"] = true
-				clientsToAdd = append(clientsToAdd,
-					struct {
-						protocol string
-						tag      string
-						client   map[string]any
-					}{
-						protocol: string(inbounds[inbound_index].Protocol),
-						tag:      inbounds[inbound_index].Tag,
-						client:   c,
-					})
+				restoredInInbound = true
+				if ib.NodeID == nil && ib.Enable && ib.Protocol != model.MTProto {
+					clientsToAdd = append(clientsToAdd,
+						struct {
+							protocol string
+							tag      string
+							client   map[string]any
+						}{
+							protocol: string(ib.Protocol),
+							tag:      ib.Tag,
+							client:   apiUserFromClient(c, cipher),
+						})
+				}
 			}
 			clients[client_index] = any(c)
+		}
+		if restoredInInbound && ib.NodeID == nil && ib.Enable && ib.Protocol == model.MTProto {
+			renewedMtprotoIDs = append(renewedMtprotoIDs, ib.Id)
 		}
 		settings["clients"] = clients
 		newSettings, err := json.MarshalIndent(settings, "", "  ")
 		if err != nil {
-			return false, 0, err
+			return false, 0, nil, err
 		}
-		inbounds[inbound_index].Settings = string(newSettings)
+		ib.Settings = string(newSettings)
 	}
 	err = tx.Save(inbounds).Error
 	if err != nil {
-		return false, 0, err
+		return false, 0, nil, err
 	}
 	for _, ib := range inbounds {
 		if ib == nil {
@@ -448,17 +486,15 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
 	}
 	err = tx.Save(traffics).Error
 	if err != nil {
-		return false, 0, err
+		return false, 0, nil, err
 	}
-	// A renewed client starts a fresh quota window: drop the cross-panel rows
-	// too, or the stale pushed totals would re-deplete it immediately.
 	if err = clearGlobalTraffic(tx, renewEmails...); err != nil {
-		return false, 0, err
+		return false, 0, nil, err
 	}
-	if p != nil {
+	if p != nil && len(clientsToAdd) > 0 {
 		err1 = s.xrayApi.Init(p.GetAPIPort())
 		if err1 != nil {
-			return true, int64(len(traffics)), nil
+			return true, int64(len(traffics)), renewedMtprotoIDs, nil
 		}
 		for _, clientToAdd := range clientsToAdd {
 			err1 = s.xrayApi.AddUser(clientToAdd.protocol, clientToAdd.tag, clientToAdd.client)
@@ -468,7 +504,7 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
 		}
 		s.xrayApi.Close()
 	}
-	return needRestart, int64(len(traffics)), nil
+	return needRestart, int64(len(traffics)), renewedMtprotoIDs, nil
 }
 
 // AddClientStat inserts a per-client accounting row, no-op on email
@@ -649,16 +685,15 @@ func (s *InboundService) resetClientTrafficLocked(id int, clientEmail string) (b
 					}
 					cipher, _ = oldSettings["method"].(string)
 				}
-				clientMap := map[string]any{
-					"email":    client.Email,
-					"id":       client.ID,
-					"auth":     client.Auth,
-					"security": client.Security,
-					"flow":     client.Flow,
-					"password": client.Password,
-					"cipher":   cipher,
-					"reverse":  client.Reverse,
+				if inbound.NodeID == nil && inbound.Protocol == model.MTProto {
+					inboundID := inbound.Id
+					applyRuntime = func() {
+						s.applyLocalMtproto(inboundID)
+					}
+					break
 				}
+				clientCopy := client
+				clientMap := coreUserFromClient(&clientCopy, cipher)
 				applyRuntime = func() {
 					if err := rt.AddUser(context.Background(), inbound, clientMap); err != nil {
 						logger.Debug("Error in enabling client on", rt.Name(), ":", err)
