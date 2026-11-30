@@ -51,6 +51,8 @@ var distFS embed.FS
 
 var startTime = time.Now()
 
+var xrayTrafficJob = job.NewXrayTrafficJob()
+
 // cronPanicLogger adapts the package logger to cron's Printf-style logger so a
 // panicking scheduled job is recovered and logged instead of crashing the panel.
 type cronPanicLogger struct{}
@@ -304,7 +306,7 @@ func (s *Server) startTask(restartXray bool) {
 
 	go func() {
 		time.Sleep(time.Second * 5)
-		_, _ = s.cron.AddJob(cadenceXrayTraffic, job.NewXrayTrafficJob())
+		_, _ = s.cron.AddJob(cadenceXrayTraffic, xrayTrafficJob)
 	}()
 
 	// Reconcile mtproto (mtg) sidecars and scrape their traffic

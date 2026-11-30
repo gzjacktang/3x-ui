@@ -21,30 +21,6 @@ import (
 // It handles outbound traffic monitoring and statistics.
 type OutboundService struct{}
 
-func (s *OutboundService) AddTraffic(traffics []*xray.Traffic, clientTraffics []*xray.ClientTraffic) (error, bool) {
-	var err error
-	db := database.GetDB()
-	tx := db.Begin()
-
-	defer func() {
-		if err != nil {
-			tx.Rollback()
-		} else {
-			tx.Commit()
-		}
-	}()
-
-	err = s.addOutboundTraffic(tx, traffics)
-	if err != nil {
-		return err, false
-	}
-
-	return nil, false
-}
-
-// saturatingAdd caps counters at database.TrafficMax: unlike the SQL paths,
-// this read-modify-write add happens in Go, where an int64 overflow silently
-// wraps negative instead of erroring (#5762).
 func saturatingAdd(a, b int64) int64 {
 	if b > database.TrafficMax-a {
 		return database.TrafficMax
@@ -52,7 +28,7 @@ func saturatingAdd(a, b int64) int64 {
 	return a + b
 }
 
-func (s *OutboundService) addOutboundTraffic(tx *gorm.DB, traffics []*xray.Traffic) error {
+func (s *OutboundService) AddTrafficTx(tx *gorm.DB, traffics []*xray.Traffic) error {
 	if len(traffics) == 0 {
 		return nil
 	}

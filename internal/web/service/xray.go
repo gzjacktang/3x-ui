@@ -34,6 +34,16 @@ type XrayService struct {
 	inboundService InboundService
 	settingService SettingService
 	xrayAPI        xray.XrayAPI
+
+	trafficMu      sync.Mutex
+	trafficAPI     xray.XrayAPI
+	trafficProcess *xray.Process
+}
+
+func currentXrayProcess() *xray.Process {
+	lock.Lock()
+	defer lock.Unlock()
+	return p
 }
 
 // IsXrayRunning checks if the Xray process is currently running.
@@ -246,6 +256,12 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 
 		if inbound.Protocol == model.Shadowsocks && xray.LockShadowsocks2022(settings) {
 			mutated = true
+		}
+		if inbound.Protocol == model.VLESS {
+			if _, hasEnc := settings["encryption"]; hasEnc {
+				delete(settings, "encryption")
+				mutated = true
+			}
 		}
 
 		if inboundCanHostFallbacks(inbound) {
@@ -693,24 +709,34 @@ func stripDisabledRules(routerCfg json_util.RawMessage) json_util.RawMessage {
 	return out
 }
 
-// GetXrayTraffic fetches the current traffic statistics from the running Xray process.
 func (s *XrayService) GetXrayTraffic() ([]*xray.Traffic, []*xray.ClientTraffic, error) {
-	if !s.IsXrayRunning() {
+	s.trafficMu.Lock()
+	defer s.trafficMu.Unlock()
+
+	process := currentXrayProcess()
+	if process == nil || !process.IsRunning() {
 		err := errors.New("xray is not running")
 		logger.Debug("Attempted to fetch Xray traffic, but Xray is not running:", err)
 		return nil, nil, err
 	}
-	apiPort := p.GetAPIPort()
-	if err := s.xrayAPI.Init(apiPort); err != nil {
+	if s.trafficProcess != process {
+		s.trafficAPI.ResetTrafficForManagedProcess()
+		s.trafficProcess = process
+	}
+	apiPort := process.GetAPIPort()
+	if err := s.trafficAPI.Init(apiPort); err != nil {
 		logger.Debug("Failed to initialize Xray API:", err)
 		return nil, nil, err
 	}
-	defer s.xrayAPI.Close()
+	defer s.trafficAPI.Close()
 
-	traffic, clientTraffic, err := s.xrayAPI.GetTraffic()
+	traffic, clientTraffic, err := s.trafficAPI.GetTraffic()
 	if err != nil {
 		logger.Debug("Failed to fetch Xray traffic:", err)
 		return nil, nil, err
+	}
+	if currentXrayProcess() != process {
+		return nil, nil, errors.New("Xray process changed during traffic collection")
 	}
 	return traffic, clientTraffic, nil
 }
@@ -994,7 +1020,6 @@ func (s *XrayService) RestartXray(isForce bool) error {
 
 	p = xray.NewProcess(xrayConfig)
 	result = ""
-	s.xrayAPI.StatsLastValues = nil
 	err = p.Start()
 	if err != nil {
 		return err

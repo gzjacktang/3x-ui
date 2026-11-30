@@ -1180,83 +1180,44 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 		if err := validateVlessManagedFallbacks(tx, inbound); err != nil {
 			return err
 		}
-		if err := s.updateClientTraffics(tx, oldInbound, inbound); err != nil {
+		storedFields, _ := settingsObject(oldInbound.Settings)
+		fields, fieldsOK := settingsObject(inbound.Settings)
+		storedClients, err := s.GetClients(oldInbound)
+		if err != nil {
+			return err
+		}
+		newClients, err := s.GetClients(inbound)
+		if err != nil {
+			return err
+		}
+		if err := s.updateClientTraffics(tx, inbound.Id, storedClients, newClients); err != nil {
 			return err
 		}
 
-		// Ensure created_at and updated_at exist in inbound.Settings clients
-		{
-			var oldSettings map[string]any
-			_ = json.Unmarshal([]byte(oldInbound.Settings), &oldSettings)
-			emailToCreated := map[string]int64{}
-			emailToUpdated := map[string]int64{}
-			if oldSettings != nil {
-				if oc, ok := oldSettings["clients"].([]any); ok {
-					for _, it := range oc {
-						if m, ok2 := it.(map[string]any); ok2 {
-							if email, ok3 := m["email"].(string); ok3 {
-								switch v := m["created_at"].(type) {
-								case float64:
-									emailToCreated[email] = int64(v)
-								case int64:
-									emailToCreated[email] = v
-								}
-								switch v := m["updated_at"].(type) {
-								case float64:
-									emailToUpdated[email] = int64(v)
-								case int64:
-									emailToUpdated[email] = v
-								}
-							}
-						}
+		if fieldsOK && fields != nil {
+			if clients, ok := fields["clients"].([]any); ok {
+				storedList, _ := storedFields["clients"].([]any)
+				changed := stampClientTimestamps(clients, storedList, time.Now().Unix()*1000)
+
+				method, _ := fields["method"].(string)
+				if regenerateMismatchedShadowsocksKeys(method, clients) {
+					changed = true
+					logger.Warning("Shadowsocks inbound", inbound.Id, "method change resized keys; regenerated mismatched client PSK(s)")
+				}
+
+				if inbound.Protocol == model.VLESS && inboundCanEnableTlsFlow(string(inbound.Protocol), inbound.StreamSettings, inbound.Settings) && s.restoreVisionFlow(tx, clients) {
+					changed = true
+				}
+
+				if changed {
+					if inbound.Settings, err = encodeSettings(fields); err != nil {
+						return err
+					}
+					if newClients, err = s.GetClients(inbound); err != nil {
+						return err
 					}
 				}
 			}
-			var newSettings map[string]any
-			if err2 := json.Unmarshal([]byte(inbound.Settings), &newSettings); err2 == nil && newSettings != nil {
-				now := time.Now().Unix() * 1000
-				if nSlice, ok := newSettings["clients"].([]any); ok {
-					for i := range nSlice {
-						if m, ok2 := nSlice[i].(map[string]any); ok2 {
-							email, _ := m["email"].(string)
-							if _, ok3 := m["created_at"]; !ok3 {
-								if v, ok4 := emailToCreated[email]; ok4 && v > 0 {
-									m["created_at"] = v
-								} else {
-									m["created_at"] = now
-								}
-							}
-							// Preserve client's updated_at if present; do not bump on parent inbound update
-							if _, hasUpdated := m["updated_at"]; !hasUpdated {
-								if v, ok4 := emailToUpdated[email]; ok4 && v > 0 {
-									m["updated_at"] = v
-								}
-							}
-							nSlice[i] = m
-						}
-					}
-					newSettings["clients"] = nSlice
-					if bs, err3 := json.MarshalIndent(newSettings, "", "  "); err3 == nil {
-						inbound.Settings = string(bs)
-					}
-				}
-			}
-		}
-
-		// A Shadowsocks-2022 method change resizes the key, but existing client PSKs
-		// keep their old length and would be rejected by xray. Regenerate mismatched
-		// client keys so the inbound stays connectable.
-		if normalized, changed := normalizeShadowsocksClientKeys(inbound.Settings); changed {
-			inbound.Settings = normalized
-			logger.Warning("Shadowsocks inbound", inbound.Id, "method change resized keys; regenerated mismatched client PSK(s)")
-		}
-
-		// Re-gate Vision flow now that the new stream/encryption is known: if this
-		// VLESS inbound just became flow-eligible (e.g. vlessenc was enabled on an
-		// XHTTP inbound), restore Vision for clients whose intended flow is Vision
-		// but was stripped while the inbound was ineligible.
-		if restored, changed := s.restoreVisionFlowForEligibleInbound(tx, inbound.Settings, inbound.StreamSettings, inbound.Protocol); changed {
-			inbound.Settings = restored
 		}
 
 		oldInbound.Total = inbound.Total
@@ -1370,10 +1331,6 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 		if err := tx.Save(oldInbound).Error; err != nil {
 			return err
 		}
-		newClients, gcErr := s.GetClients(oldInbound)
-		if gcErr != nil {
-			return gcErr
-		}
 		if err := s.clientService.SyncInbound(tx, oldInbound.Id, newClients); err != nil {
 			return err
 		}
@@ -1478,7 +1435,12 @@ func (s *InboundService) buildRuntimeInboundForAPI(tx *gorm.DB, inbound *model.I
 	}
 
 	settings["clients"] = finalClients
-	xray.LockShadowsocks2022(settings)
+	switch runtimeInbound.Protocol {
+	case model.Shadowsocks:
+		xray.LockShadowsocks2022(settings)
+	case model.VLESS:
+		delete(settings, "encryption")
+	}
 	modifiedSettings, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return nil, err
@@ -1488,24 +1450,7 @@ func (s *InboundService) buildRuntimeInboundForAPI(tx *gorm.DB, inbound *model.I
 	return &runtimeInbound, nil
 }
 
-// updateClientTraffics syncs the ClientTraffic rows with the inbound's clients
-// list: removes rows for emails that disappeared, inserts rows for newly-added
-// emails. Uses sets for O(N) lookup — the previous nested-loop implementation
-// was O(N²) and degraded into multi-second pauses on inbounds with thousands
-// of clients (toggling, saving, or deleting any such inbound felt frozen).
-func (s *InboundService) updateClientTraffics(tx *gorm.DB, oldInbound *model.Inbound, newInbound *model.Inbound) error {
-	oldClients, err := s.GetClients(oldInbound)
-	if err != nil {
-		return err
-	}
-	newClients, err := s.GetClients(newInbound)
-	if err != nil {
-		return err
-	}
-
-	// Email is the unique key for ClientTraffic rows. Clients without an
-	// email have no stats row to sync — skip them on both sides instead of
-	// risking a unique-constraint hit or accidental delete of an unrelated row.
+func (s *InboundService) updateClientTraffics(tx *gorm.DB, inboundId int, oldClients, newClients []model.Client) error {
 	oldEmails := make(map[string]struct{}, len(oldClients))
 	for i := range oldClients {
 		if oldClients[i].Email == "" {
@@ -1521,8 +1466,6 @@ func (s *InboundService) updateClientTraffics(tx *gorm.DB, oldInbound *model.Inb
 		newEmails[newClients[i].Email] = struct{}{}
 	}
 
-	// Drop stats rows for removed emails — but not when a sibling inbound
-	// still references the email, since the row is the shared accumulator.
 	for i := range oldClients {
 		email := oldClients[i].Email
 		if email == "" {
@@ -1531,7 +1474,7 @@ func (s *InboundService) updateClientTraffics(tx *gorm.DB, oldInbound *model.Inb
 		if _, kept := newEmails[email]; kept {
 			continue
 		}
-		stillUsed, err := s.emailUsedByOtherInbounds(email, oldInbound.Id)
+		stillUsed, err := s.emailUsedByOtherInbounds(email, inboundId)
 		if err != nil {
 			return err
 		}
@@ -1541,28 +1484,27 @@ func (s *InboundService) updateClientTraffics(tx *gorm.DB, oldInbound *model.Inb
 		if err := s.DelClientStat(tx, email); err != nil {
 			return err
 		}
-		// Keep inbound_client_ips in sync when the inbound edit drops an
-		// email, so the IP-limit job doesn't keep a ghost tracking row (#4963).
 		if err := s.DelClientIPs(tx, email); err != nil {
 			return err
 		}
 	}
+	keptEmails := make([]string, 0, len(newClients))
+	keptClients := make(map[string]*model.Client, len(newClients))
 	for i := range newClients {
 		email := newClients[i].Email
 		if email == "" {
 			continue
 		}
 		if _, existed := oldEmails[email]; existed {
-			if err := s.UpdateClientStat(tx, email, &newClients[i]); err != nil {
-				return err
-			}
+			keptEmails = append(keptEmails, email)
+			keptClients[email] = &newClients[i]
 			continue
 		}
-		if err := s.AddClientStat(tx, oldInbound.Id, &newClients[i]); err != nil {
+		if err := s.AddClientStat(tx, inboundId, &newClients[i]); err != nil {
 			return err
 		}
 	}
-	return nil
+	return s.updateDriftedClientStats(tx, keptEmails, keptClients)
 }
 
 func (s *InboundService) GetInboundTags() (string, error) {

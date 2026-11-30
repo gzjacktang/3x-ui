@@ -69,6 +69,7 @@ func allModels() []any {
 		&model.NodeClientTraffic{},
 		&model.NodeClientIp{},
 		&model.ClientGlobalTraffic{},
+		&model.XrayTrafficReceipt{},
 	}
 }
 

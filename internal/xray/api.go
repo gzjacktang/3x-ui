@@ -129,6 +129,14 @@ func (x *XrayAPI) Init(apiPort int) error {
 	return nil
 }
 
+func (x *XrayAPI) ResetTrafficForManagedProcess() {
+	x.StatsLastValues = make(map[string]int64)
+	x.statsBaselined = make(map[string]bool, len(statsFamilies))
+	for _, family := range statsFamilies {
+		x.statsBaselined[family] = true
+	}
+}
+
 // Close closes the gRPC connection and resets the XrayAPI client state.
 func (x *XrayAPI) Close() {
 	if x.grpcClient != nil {
