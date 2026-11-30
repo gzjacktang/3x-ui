@@ -36,7 +36,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/3x-ui/main/install.
 **安装 / 升级到指定版本：**
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/3x-ui/main/install.sh) v3.6.4
+bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/3x-ui/main/install.sh) v3.6.6
 ```
 
 **安装 / 升级滚动开发版（`dev-latest`，逐提交测试构建，不推荐日常使用）：**
@@ -106,8 +106,9 @@ XUI_FORCE_BUNDLED_XRAY=1 bash <(curl -Ls https://raw.githubusercontent.com/gzjac
 
 升级包含一次旧会话密钥轮换，已有账号和密码不变，但需要重新登录。Freedom、DNS、WireGuard/WARP、XDNS 旧配置会按当前内核语义迁移。数据库迁移失败时更新会中止并保持服务停止，不会自动回滚数据库；请保留升级前备份。
 
-### 近期更新与选择性升级（至 `v3.6.5`）
+### 近期更新与选择性升级（至 `v3.6.6`）
 
+- 选择性同步上游 `v3.12.0` 核心修复：Xray 启动与面板监听端口冲突预检、热更新中断自动回退重启、域名大小写与尾点归一化、不可信 Proxy Protocol 来源防误封与 Fail2Ban `3x-ipl` jail 自检回退、流量采样收据幂等防丢数与大入站保存加速、移除/到期客户端残留会话清理、WireGuard 密钥保留、mKCP 低 MTU（`>=21`）及 XHTTP 独立下载端点（`downloadSettings`）。
 - 升级脚本在依赖齐全时跳过软件源刷新，fail2ban 配置未变时不再重启，降低升级时的 CPU 冲高。
 - 面板网页更新、`install.sh` / `update.sh` 与 `x-ui update` 默认改为追踪 GitHub 最新正式稳定版；滚动开发版需显式选择。
 - Go `1.27.4` 工具链、维护依赖和面板使用的 Xray 配置库与内置 `26.10.31` 对齐。

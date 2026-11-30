@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - "**.go"
+      - "internal/config/version"
       - "go.mod"
       - "go.sum"
       - "frontend/**"
@@ -15,6 +16,7 @@ on:
       - main
     paths:
       - "**.go"
+      - "internal/config/version"
       - "go.mod"
       - "go.sum"
       - "frontend/**"

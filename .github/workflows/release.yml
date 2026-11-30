@@ -9,6 +9,7 @@ on:
       - "v*.*.*"
     paths:
       - "**.go"
+      - "internal/config/version"
       - "go.mod"
       - "go.sum"
       - "**.sh"

@@ -137,3 +137,15 @@ CI 验证：发版提交在打 `v3.6.4` 标签前执行完整 Linux CI。
 - 背景：用户反馈部分小内存 VPS 升级后最初一段时间 CPU 偏高、重启后恢复。实测重启后 `x-ui`、`xray`、`fail2ban-server` 三小时多累计仅用去二三十秒 CPU，面板本身无持续占用；冲高与首次安装 fail2ban 的初始日志扫描及同期内核升级重合。
 
 CI 验证：发版提交在打 `v3.6.5` 标签前执行完整 Linux CI。
+
+## 2026-11-30：v3.6.6 选择性同步上游 v3.12.0 核心修复与 XHTTP 独立下载
+
+基线 `v3.6.5`（`472fdfac`），对照上游 `v3.12.0` 选择性移植适用补丁。保持内置 Xray-core 与 Go SDK 为 `26.10.31`、Go `1.27.4` 及 `godebug multipathtcp=0`；不引入上游新增的 MCP、节点同步、订阅/Clash、Hosts、分组、通知、仪表盘网卡图表、AmneziaWG/TUIC/MASQUE/XDRIVE、多设备 WireGuard、REALITY 备用探测及客户端历史表。新增内部幂等表 `xray_traffic_receipts` 用于采样确认去重，升级自动建表并按保留窗口清理。
+
+- **Xray 端口与运行态防护**：按地址族（IPv4/IPv6 未指定监听与单栈监听）细化入站端口冲突判定；面板自身监听端口纳入入站/路由冲突检查并在绑定前探测可用性；Xray 启动前探测本地入站及 API 端口占用并给出明确错误；热更新 `DelInbound` + `AddInbound` 期间若进程重启或重入保存导致替换中断，自动回退整实例重启避免监听丢失。
+- **域名校验与 Fail2Ban 加固**：`domainValidator` 与设置校验统一归一化域名尾随点、大写字母、端口及 IPv6 方括号，修复大写 Host 绕过；IP 限制检查排除开启 `acceptProxyProtocol` 且 `trustedXForwardedFor` 为空的不可信转发入站，防止伪造来源头触发误封；`x-ui.sh` / `install.sh` / `update.sh` 显式安装并启用 `3x-ipl` 的 `iptables`/`nftables` 封禁动作并修正 OpenRC 状态检查，面板在无活跃 `3x-ipl` jail 时自动回退应用层断开执法。
+- **流量采样幂等与大入站保存优化**：Xray 流量采集改为“先落库记账并写入 `xray_traffic_receipts` 收据，提交成功后再按当前受管进程执行 `GetTraffic(true)` 重置”，进程换代或落库失败时保留未确认样本重试，客户端跨入站迁移时按前后归属拆分流量；移除入站保存时冗余的 `StripVlessInboundEncryption` 双重 JSON 编解码，收敛客户端统计 `IS DISTINCT FROM` 批量比较与分块查询。
+- **已移除客户端断连、WireGuard 密钥保留与备份超时**：从入站移除客户端或客户端到期/超额停用后，若协议无法通过 gRPC 即时踢下线既有活跃长连接，自动排队整实例会话清理重启；编辑客户端但未重传 WireGuard 密钥时保留库内已有 `privateKey`/`publicKey`/`preSharedKey`；拒绝空客户端名称；PostgreSQL `pg_dump` 导出增加 1 小时硬超时。
+- **mKCP 低 MTU 与 XHTTP 独立下载端点**：mKCP 表单与校验将 MTU 下限从 `576` 放宽至 `21`（适配 XDNS Finalmask 小包场景）；入站与出站 XHTTP 支持配置独立下载通道 `downloadSettings`（兼容 `extra` 包装展开、稀疏 `xmux`、分享链接导出导入、保存前校验传输/地址/端口/REALITY 公钥与 `shortId`/uTLS 指纹，并在入站保存时同步会话与 Padding 规则到下载侧）。
+
+CI 验证：功能提交 `9692976f` 的 [Linux CI](https://github.com/gzjacktang/3x-ui/actions/runs/46341614819) 8 项全部通过（`go-test`、`race`、`golangci`、`govulncheck`、`postgres-durable-first`、`codegen`、`fuzz-smoke`、`frontend`），[滚动构建](https://github.com/gzjacktang/3x-ui/actions/runs/46341614894) 成功；本发版提交将在打 `v3.6.6` 标签前再跑一轮完整 Linux CI。
