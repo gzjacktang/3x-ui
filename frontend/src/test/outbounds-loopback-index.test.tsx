@@ -36,7 +36,6 @@ describe('OutboundsTab hidden-loopback index mapping', () => {
           onTest={onTest}
           onTestAll={vi.fn()}
           onShowWarp={vi.fn()}
-          onShowNord={vi.fn()}
         />
       </QueryClientProvider>,
     );
@@ -70,7 +69,6 @@ describe('OutboundsTab hidden-loopback index mapping', () => {
           onTest={onTest}
           onTestAll={vi.fn()}
           onShowWarp={vi.fn()}
-          onShowNord={vi.fn()}
         />
       </QueryClientProvider>,
     );

@@ -23,8 +23,9 @@ type WarpService struct {
 }
 
 const (
-	warpAPIBase   = "https://api.cloudflareclient.com/v0a4005"
-	warpClientVer = "a-6.30-3596"
+	maxResponseSize = 10 << 20
+	warpAPIBase     = "https://api.cloudflareclient.com/v0a4005"
+	warpClientVer   = "a-6.30-3596"
 )
 
 func (s *WarpService) GetWarpData() (string, error) {

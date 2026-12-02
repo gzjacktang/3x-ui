@@ -13,7 +13,7 @@
 - 现代传输与安全：TCP、mKCP、WebSocket、gRPC、HTTPUpgrade、XHTTP、TLS、XTLS 和 REALITY。
 - 回落（Fallback）：在同一端口提供多种协议。
 - 客户端管理：流量配额、到期时间、IP 限制、在线状态、分享链接和二维码。
-- 出站与路由：手工出站、WARP、NordVPN、自定义路由规则、Balancer 和出站代理链。
+- 出站与路由：手工出站、WARP、自定义路由规则、Balancer 和出站代理链。
 - Xray 内核管理：在“Xray 配置”页面查看当前内核版本，按需加载官方版本列表，并选择版本安装。
 - 存储：SQLite（默认）或 PostgreSQL。
 - Fail2ban：按客户端 IP 限制进行封禁。
@@ -108,6 +108,7 @@ XUI_FORCE_BUNDLED_XRAY=1 bash <(curl -Ls https://raw.githubusercontent.com/gzjac
 
 ### 近期更新与选择性升级（至 `v3.6.8`）
 
+- v3.6.8 移除 NordVPN 集成，保留 WARP 和手工 WireGuard 出站，并修复前端依赖审计与 Go lint。
 - v3.6.7 移除 LDAP 登录与同步、MTProto 和 WireGuard 入站。升级会停用已有的这两类入站，原始记录保留在数据库中。使用 LDAP 的管理员请先确认本地面板密码可用。WireGuard 出站继续支持 WARP 分流。
 - 选择性同步上游 `v3.12.0` 核心修复：Xray 启动与面板监听端口冲突预检、热更新中断自动回退重启、域名大小写与尾点归一化、不可信 Proxy Protocol 来源防误封与 Fail2Ban `3x-ipl` jail 自检回退、流量采样收据幂等防丢数与大入站保存加速、移除/到期客户端残留会话清理、WireGuard 密钥保留、mKCP 低 MTU（`>=21`）及 XHTTP 独立下载端点（`downloadSettings`）。
 - 升级脚本在依赖齐全时跳过软件源刷新，fail2ban 配置未变时不再重启，降低升级时的 CPU 冲高。

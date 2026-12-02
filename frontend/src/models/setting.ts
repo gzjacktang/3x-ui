@@ -26,7 +26,6 @@ export class AllSetting {
   hasTwoFactorToken = false;
   hasApiToken = false;
   hasWarpSecret = false;
-  hasNordSecret = false;
 
   constructor(data?: unknown) {
     if (data != null) {

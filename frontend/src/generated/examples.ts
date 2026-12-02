@@ -29,7 +29,6 @@ export const EXAMPLES: Record<string, unknown> = {
     "externalTrafficInformEnable": false,
     "externalTrafficInformURI": "",
     "hasApiToken": false,
-    "hasNordSecret": false,
     "hasTwoFactorToken": false,
     "hasWarpSecret": false,
     "pageSize": 0,

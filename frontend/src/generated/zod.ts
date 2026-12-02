@@ -49,7 +49,6 @@ export const AllSettingViewSchema = z.object({
   externalTrafficInformEnable: z.boolean(),
   externalTrafficInformURI: z.string(),
   hasApiToken: z.boolean(),
-  hasNordSecret: z.boolean(),
   hasTwoFactorToken: z.boolean(),
   hasWarpSecret: z.boolean(),
   pageSize: z.number().int().min(0).max(1000),

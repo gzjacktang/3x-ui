@@ -16,7 +16,6 @@ import {
 import {
   PlusOutlined,
   CloudOutlined,
-  ApiOutlined,
   MoreOutlined,
   RetweetOutlined,
   PlayCircleOutlined,
@@ -52,7 +51,6 @@ interface OutboundsTabProps {
   onTest: (index: number, mode: string) => void;
   onTestAll: (mode: string) => void;
   onShowWarp: () => void;
-  onShowNord: () => void;
 }
 
 export default function OutboundsTab({
@@ -67,7 +65,6 @@ export default function OutboundsTab({
   onTest,
   onTestAll,
   onShowWarp,
-  onShowNord,
 }: OutboundsTabProps) {
   const { t } = useTranslation();
   const [modal, modalContextHolder] = Modal.useModal();
@@ -253,7 +250,6 @@ export default function OutboundsTab({
                 menu={{
                   items: [
                     { key: 'warp', icon: <CloudOutlined />, label: 'WARP', onClick: onShowWarp },
-                    { key: 'nord', icon: <ApiOutlined />, label: 'NordVPN', onClick: onShowNord },
                     { type: 'divider' },
                     { key: 'import', icon: <ImportOutlined />, label: t('pages.xray.importOutbounds'), onClick: () => setImportOpen(true) },
                     { key: 'export', icon: <ExportOutlined />, label: t('pages.xray.exportOutbounds'), disabled: outbounds.length === 0, onClick: exportOutbounds },

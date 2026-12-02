@@ -536,9 +536,6 @@
           "hasLdapPassword": {
             "type": "boolean"
           },
-          "hasNordSecret": {
-            "type": "boolean"
-          },
           "hasSmtpPassword": {
             "type": "boolean"
           },
@@ -925,7 +922,6 @@
           "externalTrafficInformURI",
           "hasApiToken",
           "hasLdapPassword",
-          "hasNordSecret",
           "hasSmtpPassword",
           "hasTgBotToken",
           "hasTwoFactorToken",
@@ -2235,7 +2231,7 @@
     },
     {
       "name": "Xray Settings",
-      "description": "Xray configuration template, outbound management, Warp/Nord integration, and config testing. All endpoints under /panel/api/xray."
+      "description": "Xray configuration template, outbound management, Warp integration, and config testing. All endpoints under /panel/api/xray."
     },
     {
       "name": "Subscription Server",
@@ -9172,47 +9168,6 @@
             "in": "path",
             "required": true,
             "description": "data — return Warp stats (quota, remaining). del — delete Warp data. config — return current Warp config. reg — register a new Warp endpoint (sends privateKey, publicKey). license — set a Warp+ license key (sends license).",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "success": {
-                      "type": "boolean"
-                    },
-                    "msg": {
-                      "type": "string"
-                    },
-                    "obj": {}
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/panel/api/xray/nord/{action}": {
-      "post": {
-        "tags": [
-          "Xray Settings"
-        ],
-        "summary": "Manage NordVPN integration. The action parameter selects the operation.",
-        "operationId": "post_panel_api_xray_nord_action",
-        "parameters": [
-          {
-            "name": "action",
-            "in": "path",
-            "required": true,
-            "description": "countries — list available countries. servers — list servers in a country (sends countryId). reg — get NordVPN credentials (sends token). setKey — store NordVPN API key (sends key). data — return current NordVPN connection data. del — delete NordVPN data.",
             "schema": {
               "type": "string"
             }

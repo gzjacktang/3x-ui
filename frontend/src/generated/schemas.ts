@@ -119,9 +119,6 @@ export const SCHEMAS: Record<string, unknown> = {
       "hasApiToken": {
         "type": "boolean"
       },
-      "hasNordSecret": {
-        "type": "boolean"
-      },
       "hasTwoFactorToken": {
         "type": "boolean"
       },
@@ -195,7 +192,6 @@ export const SCHEMAS: Record<string, unknown> = {
       "externalTrafficInformEnable",
       "externalTrafficInformURI",
       "hasApiToken",
-      "hasNordSecret",
       "hasTwoFactorToken",
       "hasWarpSecret",
       "pageSize",

@@ -1,11 +1,11 @@
 ---
 title: 出站与路由
-description: 在 3x-ui 中调整出口流量——WARP 与 NordVPN 出站、出站订阅（服务器池）、路由规则以及负载均衡器。
+description: 在 3x-ui 中调整出口流量——WARP 出站、出站订阅（服务器池）、路由规则以及负载均衡器。
 icon: Route
 ---
 
 入站负责接受客户端；**出站**则决定客户端的流量接下来发往何处。
-3x-ui 可以让流量经由 Cloudflare WARP、NordVPN，或从订阅导入的任意出站池转发，
+3x-ui 可以让流量经由 Cloudflare WARP，或从订阅导入的任意出站池转发，
 并通过路由规则和均衡器在它们之间进行选择。
 
 ## 编辑出站与路由
@@ -74,12 +74,6 @@ WARP 账户，并将其接入一个标签为 **`warp`** 的 WireGuard 出站：
 </Steps>
 
 通过路由规则，将你希望的流量（例如特定域名）路由到 `warp` 出站。
-
-## NordVPN
-
-3x-ui 可以根据访问令牌获取 NordVPN（NordLynx/WireGuard）凭据（或
-直接接受一个私钥），并列出国家/服务器，从而让你构建一个
-NordVPN 出站。
 
 ## 出站订阅（服务器池）
 

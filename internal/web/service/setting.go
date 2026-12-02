@@ -70,7 +70,6 @@ var defaultValueMap = map[string]string{
 	"datepicker":                  "gregorian",
 	"warp":                        "",
 	"warpUpdateInterval":          "0",
-	"nord":                        "",
 	"externalTrafficInformEnable": "false",
 	"externalTrafficInformURI":    "",
 	"restartXrayOnClientDisable":  "true",
@@ -175,7 +174,6 @@ func (s *SettingService) GetAllSettingView() (*entity.AllSettingView, error) {
 	view := &entity.AllSettingView{AllSetting: *allSetting}
 	view.HasTwoFactorToken = secretConfigured(allSetting.TwoFactorToken)
 	view.HasWarpSecret = secretConfigured(mustString(s.GetWarp()))
-	view.HasNordSecret = secretConfigured(mustString(s.GetNord()))
 	var apiTokenCount int64
 	if err := database.GetDB().Model(model.ApiToken{}).Where("enabled = ?", true).Count(&apiTokenCount).Error; err == nil {
 		view.HasApiToken = apiTokenCount > 0
@@ -548,14 +546,6 @@ func (s *SettingService) GetWarp() (string, error) {
 
 func (s *SettingService) SetWarp(data string) error {
 	return s.setString("warp", data)
-}
-
-func (s *SettingService) GetNord() (string, error) {
-	return s.getString("nord")
-}
-
-func (s *SettingService) SetNord(data string) error {
-	return s.setString("nord", data)
 }
 
 func (s *SettingService) GetExternalTrafficInformEnable() (bool, error) {

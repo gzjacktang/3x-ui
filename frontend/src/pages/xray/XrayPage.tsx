@@ -36,7 +36,7 @@ import { OutboundsTab } from './outbounds';
 import { BalancersTab } from './balancers';
 import { cleanupOrphanedBalancerLoopbacks, ensureMissingBalancerLoopbacks, detectBalancerCycles } from './balancers/balancer-loopback';
 import { DnsTab } from './dns';
-import { WarpModal, NordModal } from './overrides';
+import { WarpModal } from './overrides';
 import XrayVersionModal from './XrayVersionModal';
 import './XrayPage.css';
 
@@ -79,7 +79,6 @@ export default function XrayPage() {
   } = xs;
 
   const [warpOpen, setWarpOpen] = useState(false);
-  const [nordOpen, setNordOpen] = useState(false);
   const [versionOpen, setVersionOpen] = useState(false);
   const [advSettings, setAdvSettings] = useState<AdvKey>('xraySetting');
   const location = useLocation();
@@ -127,19 +126,6 @@ export default function XrayPage() {
       if (idx >= 0) tt.outbounds.splice(idx, 1);
     });
   }
-  function onRemoveOutboundByIndex(index: number) {
-    mutate((tt) => {
-      if (tt.outbounds && index >= 0) tt.outbounds.splice(index, 1);
-    });
-  }
-  function onRemoveRoutingRules(payload: { prefix: string }) {
-    mutate((tt) => {
-      const rules = tt.routing?.rules;
-      if (!Array.isArray(rules)) return;
-      tt.routing!.rules = rules.filter((r) => !r?.outboundTag?.startsWith?.(payload.prefix));
-    });
-  }
-
   const advancedText = useMemo(() => {
     if (advSettings === 'xraySetting') return xraySetting;
     const tpl = templateSettings;
@@ -238,7 +224,6 @@ export default function XrayPage() {
             onTest={onTestOutbound}
             onTestAll={testAllOutbounds}
             onShowWarp={() => setWarpOpen(true)}
-            onShowNord={() => setNordOpen(true)}
           />
         );
       case 'balancer':
@@ -363,15 +348,6 @@ export default function XrayPage() {
           onAddOutbound={onAddOutbound}
           onResetOutbound={onResetOutbound}
           onRemoveOutbound={onRemoveOutboundByTag}
-        />
-        <NordModal
-          open={nordOpen}
-          templateSettings={templateSettings}
-          onClose={() => setNordOpen(false)}
-          onAddOutbound={onAddOutbound}
-          onResetOutbound={onResetOutbound}
-          onRemoveOutbound={onRemoveOutboundByIndex}
-          onRemoveRoutingRules={onRemoveRoutingRules}
         />
         <XrayVersionModal
           open={versionOpen}

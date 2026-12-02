@@ -1037,8 +1037,6 @@
       "ipv4RoutingDesc": "These options will route traffic based on a specific destination via IPv4.",
       "warpRouting": "WARP Routing",
       "warpRoutingDesc": "These options will route traffic based on a specific destination via WARP.",
-      "nordRouting": "NordVPN Routing",
-      "nordRoutingDesc": "These options will route traffic based on a specific destination via NordVPN.",
       "Template": "Advanced Xray Configuration Template",
       "TemplateDesc": "The final Xray config file will be generated based on this template.",
       "FreedomStrategy": "Freedom Protocol Strategy",
@@ -1234,7 +1232,6 @@
         "breakdownConnect": "Proxy connect",
         "breakdownTls": "TLS via outbound",
         "breakdownTtfb": "First byte",
-        "nordvpn": "NordVPN",
         "accessToken": "Access Token",
         "country": "Country",
         "server": "Server",
@@ -1322,14 +1319,6 @@
         "mtuDesc": "Maximum Transmission Unit. The maximum size of data packets. Default is 1500",
         "userLevel": "User Level",
         "userLevelDesc": "All connections made through this inbound will use this user level. Default is 0"
-      },
-      "nord": {
-        "accessToken": "Access token",
-        "privateKey": "Private key",
-        "noServers": "No servers found for the selected country",
-        "noPublicKey": "Selected server does not advertise a NordLynx public key.",
-        "outboundAdded": "NordVPN outbound added",
-        "outboundUpdated": "NordVPN outbound updated"
       },
       "warp": {
         "changeIp": "Change IP",

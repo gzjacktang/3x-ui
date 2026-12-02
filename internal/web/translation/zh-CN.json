@@ -1045,8 +1045,6 @@
       "ipv4RoutingDesc": "此选项将仅通过 IPv4 路由到目标域",
       "warpRouting": "WARP 路由",
       "warpRoutingDesc": "注意：在使用这些选项之前，请按照面板 GitHub 上的步骤在你的服务器上以 socks5 代理模式安装 WARP。WARP 将通过 Cloudflare 服务器将流量路由到网站。",
-      "nordRouting": "NordVPN 路由",
-      "nordRoutingDesc": "这些选项将根据特定目的地通过 NordVPN 路由流量。",
       "Template": "高级 Xray 配置模板",
       "TemplateDesc": "最终的 Xray 配置文件将基于此模板生成",
       "FreedomStrategy": "Freedom 协议策略",
@@ -1234,7 +1232,6 @@
         "breakdownConnect": "代理连接",
         "breakdownTls": "经由出站的 TLS",
         "breakdownTtfb": "首字节",
-        "nordvpn": "NordVPN",
         "accessToken": "访问令牌",
         "country": "国家",
         "server": "服务器",
@@ -1322,14 +1319,6 @@
         "mtuDesc": "最大传输单元。数据包的最大大小。默认值为 1500",
         "userLevel": "用户级别",
         "userLevelDesc": "通过此入站的所有连接都将使用此用户级别。默认值为 0"
-      },
-      "nord": {
-        "accessToken": "Access token",
-        "privateKey": "私钥",
-        "noServers": "未找到选定国家/地区的服务器",
-        "noPublicKey": "选定的服务器未公布 NordLynx 公钥。",
-        "outboundAdded": "NordVPN 出站已添加",
-        "outboundUpdated": "NordVPN 出站已更新"
       },
       "warp": {
         "changeIp": "更换 IP",

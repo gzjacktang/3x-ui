@@ -28,7 +28,6 @@ export const AllSettingSchema = z.object({
   hasTwoFactorToken: z.boolean().optional(),
   hasApiToken: z.boolean().optional(),
   hasWarpSecret: z.boolean().optional(),
-  hasNordSecret: z.boolean().optional(),
 }).loose();
 
 export type AllSettingInput = z.infer<typeof AllSettingSchema>;

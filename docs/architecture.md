@@ -12,7 +12,7 @@ The web process owns:
 - local inbound and client CRUD;
 - client traffic, quota, expiry, online, and IP-limit state;
 - Xray configuration, lifecycle, manual outbounds, routing, DNS, and balancers;
-- general, security, LDAP, WARP, and NordVPN settings;
+- general, security, and WARP settings;
 - SQLite or PostgreSQL persistence;
 - WebSocket updates for retained panel data.
 
