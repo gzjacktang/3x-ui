@@ -11,17 +11,7 @@ file locations when it can answer in one hop.
 - Backend: Go 1.26 (`module github.com/mhsanaei/3x-ui/v3`), Gin, GORM.
   Runs Xray-core as a managed child process (`internal/xray/process.go`) and
   imports `github.com/xtls/xray-core` for config types + gRPC stats/handler/router
-  API. MTProto inbounds run a second managed child — the `mtg-multi` binary
-  (`github.com/mhsanaei/mtg-multi`, a multi-secret fork built from source;
-  `internal/mtproto/`) — outside Xray, one process per inbound serving each
-  client's FakeTLS secret via the fork's `[secrets]` section (plus per-client
-  ad-tags via `[secret-ad-tags]` and per-client data quota / expiry via
-  `[secret-limits]`, mapped from the client's `totalGB`/`expiryTime`). Client,
-  ad-tag and quota/expiry edits are hot-applied through the fork's management API
-  (`PUT /secrets`, bearer-token guarded) so connections survive; the manager
-  falls back to a process restart on older binaries. A client's panel-side
-  traffic reset also calls `POST /secrets/{name}/reset-quota` so a renewed client
-  is not re-blocked by the sidecar's quota counter.
+  API. WireGuard is supported for outbounds, including WARP routing.
 - Storage: SQLite by default (`/etc/x-ui/x-ui.db` on Linux; the executable dir on
   Windows), PostgreSQL optional (`XUI_DB_TYPE` / `XUI_DB_DSN`). The CGo SQLite
   driver (`mattn/go-sqlite3`) needs a C compiler — `CGO_ENABLED=0` builds fail.
@@ -36,17 +26,15 @@ file locations when it can answer in one hop.
   Client, Setting, User), inbound Protocol enum, AutoMigrate + hand-written
   migrations in `db.go`.
 - `internal/xray/` — Xray child-process lifecycle, config generation, gRPC API.
-- `internal/mtproto/` — MTProto inbounds via the bundled `mtg-multi` binary.
-- `internal/sub/` — subscription server (raw / JSON / Clash).
 - `internal/eventbus/` — in-process pub/sub (outbound/node health, xray.crash,
   cpu.high, memory.high, login.attempt).
-- `internal/logger/`, `internal/util/` (link, crypto, sys, ldap, …),
+- `internal/logger/`, `internal/util/` (link, crypto, sys, …),
   `internal/tunnelmonitor/` — shared infrastructure.
 - `internal/web/` — Gin server (embeds `dist/` + `translation/`).
   - `controller/` — panel + REST API handlers; OpenAPI at /panel/api/openapi.json.
   - `service/` — business logic (InboundService, SettingService, XrayService,
-    node sync); subpackages tgbot/, email/, outbound/, panel/, integration/.
-  - `job/` — cron jobs (traffic, fail2ban IP-limit, node heartbeat/sync, LDAP).
+    node sync); subpackages outbound/, panel/, integration/.
+  - `job/` — cron jobs (traffic, fail2ban IP-limit, traffic resets).
   - `middleware/`, `entity/`, `global/`, `session/` (CSRF), `network/`,
     `runtime/` (master/sub-node over mTLS), `websocket/`.
   - `locale/` + `translation/` — i18n, 13 embedded locale JSON files.
@@ -82,7 +70,6 @@ file locations when it can answer in one hop.
   string, never just `err != nil`. Prefer real deps over mocks: throwaway DB via
   `database.InitDB(filepath.Join(t.TempDir(), "x-ui.db"))` +
   `t.Cleanup(func() { _ = database.CloseDB() })`; `httptest` for HTTP.
-  `internal/sub`'s `initSubDB(t)` is the template.
 - Code must pass `golangci-lint run` (gofumpt + goimports formatting): `make lint`.
 
 ## Frontend conventions (summary; full version in frontend/CLAUDE.md)

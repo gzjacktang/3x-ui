@@ -1,17 +1,12 @@
 package service
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
-
-	"github.com/xtls/xray-core/app/proxyman/command"
-	"google.golang.org/grpc"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
@@ -19,38 +14,9 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
-type wgAcceptingHandler struct {
-	command.HandlerServiceClient
-}
-
-func (wgAcceptingHandler) AlterInbound(context.Context, *command.AlterInboundRequest, ...grpc.CallOption) (*command.AlterInboundResponse, error) {
-	return &command.AlterInboundResponse{}, nil
-}
-
-type wgCoreReAddProbe struct {
-	fakeNodeRuntime
-	mu       sync.Mutex
-	addUsers []map[string]any
-	addErrs  []error
-}
-
-func (p *wgCoreReAddProbe) AddUser(_ context.Context, ib *model.Inbound, user map[string]any) error {
-	if ib.Protocol == model.MTProto {
-		return nil
-	}
-	var core command.HandlerServiceClient = wgAcceptingHandler{}
-	err := (&xray.XrayAPI{HandlerServiceClient: &core}).AddUser(string(ib.Protocol), ib.Tag, user)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.addUsers = append(p.addUsers, user)
-	p.addErrs = append(p.addErrs, err)
-	return err
-}
-
 func TestClientLeavingARunningInboundQueuesTheSessionDrop(t *testing.T) {
 	const email = "leaving@example.com"
 	const vlessClient = `{"email":"` + email + `","id":"5f2eb9d6-3a2f-4a55-9812-6ea1e2f7a555","enable":true}`
-	const wireguardClient = `{"email":"` + email + `","publicKey":"cHVibGljLWtleS1mb3ItdGhlLXRlc3QtcGVlci0wMDAwMDA=","allowedIPs":["10.9.0.2/32"],"enable":true}`
 
 	for _, tc := range []struct {
 		name     string
@@ -90,13 +56,6 @@ func TestClientLeavingARunningInboundQueuesTheSessionDrop(t *testing.T) {
 		},
 		{
 			"setting off", model.VLESS, `{"clients":[` + vlessClient + `]}`, false,
-			func(_ *testing.T, inboundSvc *InboundService, clientSvc *ClientService, _ *model.Inbound) error {
-				_, _, err := clientSvc.SetClientEnableByEmail(inboundSvc, email, false)
-				return err
-			}, false,
-		},
-		{
-			"wireguard peer", model.WireGuard, `{"secretKey":"server","clients":[` + wireguardClient + `]}`, true,
 			func(_ *testing.T, inboundSvc *InboundService, clientSvc *ClientService, _ *model.Inbound) error {
 				_, _, err := clientSvc.SetClientEnableByEmail(inboundSvc, email, false)
 				return err
@@ -143,83 +102,6 @@ func TestClientLeavingARunningInboundQueuesTheSessionDrop(t *testing.T) {
 				t.Fatalf("session drop queued = %v, want %v", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestWireGuardCoreReAddOnResetAndBulkEnableNeedsNoRestart(t *testing.T) {
-	const peerKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
-	setupBulkDB(t)
-	db := database.GetDB()
-
-	probe := &wgCoreReAddProbe{}
-	prevMgr := runtime.GetManager()
-	mgr := runtime.NewManager(runtime.LocalDeps{APIPort: func() int { return 0 }, SetNeedRestart: func() {}})
-	mgr.SetLocalRuntimeOverride(probe)
-	runtime.SetManager(mgr)
-	t.Cleanup(func() { runtime.SetManager(prevMgr) })
-
-	const email = "wg-reset@x"
-	client := model.Client{
-		Email:      email,
-		SubID:      "sub-" + email,
-		PublicKey:  peerKey,
-		AllowedIPs: []string{"10.0.0.7/32"},
-		KeepAlive:  25,
-		Enable:     false,
-		TotalGB:    1000,
-	}
-	ib := mkInbound(t, 51840, model.WireGuard, clientsSettings(t, []model.Client{client}))
-	clientSvc := &ClientService{}
-	inboundSvc := &InboundService{}
-	if err := clientSvc.SyncInbound(nil, ib.Id, []model.Client{client}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&xray.ClientTraffic{
-		InboundId: ib.Id, Email: email, Up: 600, Down: 500, Total: 1000, Enable: false,
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Model(&model.ClientRecord{}).Where("email = ?", email).
-		Updates(map[string]any{"enable": false, "manual_disabled": false}).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	needRestart, err := clientSvc.ResetTrafficByEmail(inboundSvc, email)
-	if err != nil {
-		t.Fatalf("ResetTrafficByEmail: %v", err)
-	}
-	if needRestart {
-		t.Fatal("resetting a quota-disabled WireGuard peer asked for an Xray restart")
-	}
-	probe.mu.Lock()
-	if len(probe.addErrs) == 0 || probe.addErrs[0] != nil {
-		t.Fatalf("core rejected re-added WireGuard peer: %v", probe.addErrs)
-	}
-	if got, _ := probe.addUsers[0]["publicKey"].(string); got != peerKey {
-		t.Fatalf("publicKey = %q, want %q", got, peerKey)
-	}
-	probe.addUsers, probe.addErrs = nil, nil
-	probe.mu.Unlock()
-
-	if _, _, err := clientSvc.BulkSetEnable(inboundSvc, []string{email}, false); err != nil {
-		t.Fatal(err)
-	}
-	_, needRestart, err = clientSvc.BulkSetEnable(inboundSvc, []string{email}, true)
-	if err != nil {
-		t.Fatalf("BulkSetEnable: %v", err)
-	}
-	if needRestart {
-		t.Fatal("bulk-enabling a WireGuard peer asked for an Xray restart")
-	}
-	probe.mu.Lock()
-	if len(probe.addErrs) != 1 || probe.addErrs[0] != nil {
-		t.Fatalf("core rejected bulk-enabled WireGuard peer: %v", probe.addErrs)
-	}
-	probe.mu.Unlock()
-
-	converted := apiUserFromClient(map[string]any{"email": email, "keepAlive": float64(25)}, "")
-	if got, _ := converted["keepAlive"].(string); got != "25" {
-		t.Fatalf("apiUserFromClient keepAlive = %#v, want \"25\"", converted["keepAlive"])
 	}
 }
 

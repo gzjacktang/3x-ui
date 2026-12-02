@@ -248,7 +248,7 @@ func (s *InboundService) checkPortConflict(inbound *model.Inbound, ignoreId int)
 	db := database.GetDB()
 
 	var candidates []*model.Inbound
-	q := db.Model(model.Inbound{}).Where("port = ?", inbound.Port)
+	q := db.Model(model.Inbound{}).Scopes(supportedInbounds).Where("port = ?", inbound.Port)
 	if ignoreId > 0 {
 		q = q.Where("id != ?", ignoreId)
 	}

@@ -8,7 +8,6 @@ import {
   Tabs,
 } from 'antd';
 import {
-  ApartmentOutlined,
   BellOutlined,
   ClockCircleOutlined,
   GlobalOutlined,
@@ -21,7 +20,6 @@ import { SettingListItem } from '@/components/ui';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { catTabLabel } from './catTabLabel';
 import { sanitizePath } from './uriPath';
-import SecretInput from './SecretInput';
 import PanelUpdateControl from './PanelUpdateControl';
 
 interface ApiMsg<T = unknown> {
@@ -44,30 +42,8 @@ export default function GeneralTab({ allSetting, updateSetting }: GeneralTabProp
   const { isMobile } = useMediaQuery();
 
   const [lang, setLang] = useState<string>(() => LanguageManager.getLanguage());
-  const [inboundOptions, setInboundOptions] = useState<{ label: string; value: string }[]>([]);
   const [outboundTagList, setOutboundTagList] = useState<string[]>([]);
   const [balancerTagList, setBalancerTagList] = useState<string[]>([]);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      // /options is the slim picker-shaped endpoint — it skips the heavy
-      // per-client settings and clientStats payloads that /list ships.
-      const msg = await HttpUtil.get('/panel/api/inbounds/options') as ApiMsg<{
-        tag: string; protocol: string; port: number;
-      }[]>;
-      if (cancelled) return;
-      if (msg?.success && Array.isArray(msg.obj)) {
-        setInboundOptions(msg.obj.map((ib) => ({
-          label: `${ib.tag} (${ib.protocol}@${ib.port})`,
-          value: ib.tag,
-        })));
-      } else {
-        setInboundOptions([]);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -118,14 +94,6 @@ export default function GeneralTab({ allSetting, updateSetting }: GeneralTabProp
     ];
   }, [outboundTagList, balancerTagList, t]);
 
-  const ldapInboundTagList = useMemo(() => {
-    const csv = allSetting.ldapInboundTags || '';
-    return csv.length ? csv.split(',').map((s) => s.trim()).filter(Boolean) : [];
-  }, [allSetting.ldapInboundTags]);
-
-  function setLdapInboundTagList(list: string[]) {
-    updateSetting({ ldapInboundTags: Array.isArray(list) ? list.join(',') : '' });
-  }
 
   function onLangChange(value: string) {
     setLang(value);
@@ -285,111 +253,6 @@ export default function GeneralTab({ allSetting, updateSetting }: GeneralTabProp
                 style={{ width: '100%' }}
                 options={DATEPICKER_LIST.map((d) => ({ value: d.value, label: d.name }))}
               />
-            </SettingListItem>
-          </>
-        ),
-      },
-      {
-        key: '6',
-        label: catTabLabel(<ApartmentOutlined />, 'LDAP', isMobile),
-        children: (
-          <>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.enable')}>
-              <Switch checked={allSetting.ldapEnable} onChange={(v) => updateSetting({ ldapEnable: v })} />
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.host')}>
-              <Input value={allSetting.ldapHost} onChange={(e) => updateSetting({ ldapHost: e.target.value })} />
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.port')}>
-              <InputNumber value={allSetting.ldapPort} min={1} max={65535} style={{ width: '100%' }}
-                onChange={(v) => updateSetting({ ldapPort: Number(v) || 0 })} />
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.useTls')}>
-              <Switch checked={allSetting.ldapUseTLS} onChange={(v) => updateSetting({ ldapUseTLS: v })} />
-            </SettingListItem>
-            <SettingListItem
-              paddings="small"
-              title={t('pages.settings.ldap.skipTlsVerify')}
-              description={t('pages.settings.ldap.skipTlsVerifyDesc')}
-            >
-              <Switch
-                checked={allSetting.ldapInsecureSkipVerify}
-                disabled={!allSetting.ldapUseTLS}
-                onChange={(v) => updateSetting({ ldapInsecureSkipVerify: v })}
-              />
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.bindDn')}>
-              <Input value={allSetting.ldapBindDN} onChange={(e) => updateSetting({ ldapBindDN: e.target.value })} />
-            </SettingListItem>
-            <SettingListItem
-              paddings="small"
-              title={t('password')}
-              description={allSetting.hasLdapPassword && !allSetting.clearLdapPassword ? t('pages.settings.ldap.passwordConfigured') : t('pages.settings.ldap.passwordUnconfigured')}
-            >
-              <SecretInput
-                value={allSetting.ldapPassword}
-                configured={allSetting.hasLdapPassword}
-                clearArmed={allSetting.clearLdapPassword}
-                placeholder={t('pages.settings.ldap.passwordPlaceholder')}
-                onChange={(v) => updateSetting({ ldapPassword: v })}
-                onClearArmedChange={(armed) => updateSetting({ clearLdapPassword: armed })}
-              />
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.baseDn')}>
-              <Input value={allSetting.ldapBaseDN} onChange={(e) => updateSetting({ ldapBaseDN: e.target.value })} />
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.userFilter')}>
-              <Input value={allSetting.ldapUserFilter} onChange={(e) => updateSetting({ ldapUserFilter: e.target.value })} />
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.userAttr')}>
-              <Input value={allSetting.ldapUserAttr} onChange={(e) => updateSetting({ ldapUserAttr: e.target.value })} />
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.vlessField')}>
-              <Input value={allSetting.ldapVlessField} onChange={(e) => updateSetting({ ldapVlessField: e.target.value })} />
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.flagField')} description={t('pages.settings.ldap.flagFieldDesc')}>
-              <Input value={allSetting.ldapFlagField} onChange={(e) => updateSetting({ ldapFlagField: e.target.value })} />
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.truthyValues')} description={t('pages.settings.ldap.truthyValuesDesc')}>
-              <Input value={allSetting.ldapTruthyValues} onChange={(e) => updateSetting({ ldapTruthyValues: e.target.value })} />
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.invertFlag')} description={t('pages.settings.ldap.invertFlagDesc')}>
-              <Switch checked={allSetting.ldapInvertFlag} onChange={(v) => updateSetting({ ldapInvertFlag: v })} />
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.syncSchedule')} description={t('pages.settings.ldap.syncScheduleDesc')}>
-              <Input value={allSetting.ldapSyncCron} onChange={(e) => updateSetting({ ldapSyncCron: e.target.value })} />
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.inboundTags')} description={t('pages.settings.ldap.inboundTagsDesc')}>
-              <>
-                <Select
-                  mode="multiple"
-                  value={ldapInboundTagList}
-                  onChange={setLdapInboundTagList}
-                  style={{ width: '100%' }}
-                  options={inboundOptions}
-                />
-                {inboundOptions.length === 0 && (
-                  <div className="ldap-no-inbounds">{t('pages.settings.ldap.noInbounds')}</div>
-                )}
-              </>
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.autoCreate')}>
-              <Switch checked={allSetting.ldapAutoCreate} onChange={(v) => updateSetting({ ldapAutoCreate: v })} />
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.autoDelete')}>
-              <Switch checked={allSetting.ldapAutoDelete} onChange={(v) => updateSetting({ ldapAutoDelete: v })} />
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.defaultTotalGb')}>
-              <InputNumber value={allSetting.ldapDefaultTotalGB} min={0} style={{ width: '100%' }}
-                onChange={(v) => updateSetting({ ldapDefaultTotalGB: Number(v) || 0 })} />
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.defaultExpiryDays')}>
-              <InputNumber value={allSetting.ldapDefaultExpiryDays} min={0} style={{ width: '100%' }}
-                onChange={(v) => updateSetting({ ldapDefaultExpiryDays: Number(v) || 0 })} />
-            </SettingListItem>
-            <SettingListItem paddings="small" title={t('pages.settings.ldap.defaultIpLimit')}>
-              <InputNumber value={allSetting.ldapDefaultLimitIP} min={0} style={{ width: '100%' }}
-                onChange={(v) => updateSetting({ ldapDefaultLimitIP: Number(v) || 0 })} />
             </SettingListItem>
           </>
         ),

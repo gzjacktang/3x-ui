@@ -19,7 +19,6 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
-	wgutil "github.com/mhsanaei/3x-ui/v3/internal/util/wireguard"
 
 	"github.com/xtls/xray-core/app/proxyman/command"
 	routerService "github.com/xtls/xray-core/app/router/command"
@@ -34,7 +33,6 @@ import (
 	"github.com/xtls/xray-core/proxy/trojan"
 	"github.com/xtls/xray-core/proxy/vless"
 	"github.com/xtls/xray-core/proxy/vmess"
-	wireguard "github.com/xtls/xray-core/proxy/wireguard"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -515,34 +513,9 @@ func ensureXrayAssetLocation() {
 
 // collectStringSlice normalizes a JSON-decoded value into a slice of non-empty
 // strings, accepting both []string (typed maps) and []any (json.Unmarshal output).
-func collectStringSlice(value any) []string {
-	switch v := value.(type) {
-	case []string:
-		out := make([]string, 0, len(v))
-		for _, s := range v {
-			if s != "" {
-				out = append(out, s)
-			}
-		}
-		return out
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, e := range v {
-			if s, ok := e.(string); ok && s != "" {
-				out = append(out, s)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
 // buildUserAccount constructs the typed xray account for a user of the given
 // protocol. It returns (nil, nil) for protocols that cannot be altered live so
-// callers skip the AlterInbound call. WireGuard keys must be converted to the
-// hex form xray's wireguard proxy expects (its ParseKey uses hex.DecodeString),
-// unlike the file-config path which accepts base64 and converts internally.
+// callers skip the AlterInbound call.
 func buildUserAccount(protocolName string, user map[string]any) (*serial.TypedMessage, error) {
 	switch protocolName {
 	case "vmess":
@@ -632,41 +605,6 @@ func buildUserAccount(protocolName string, user map[string]any) (*serial.TypedMe
 
 		return serial.ToTypedMessage(&hysteriaAccount.Account{
 			Auth: auth,
-		}), nil
-	case "wireguard":
-		pubB64, err := getRequiredUserString(user, "publicKey")
-		if err != nil {
-			return nil, err
-		}
-		pubHex, err := wgutil.KeyToHex(pubB64)
-		if err != nil {
-			return nil, fmt.Errorf("wireguard publicKey: %w", err)
-		}
-
-		pskB64, err := getOptionalUserString(user, "preSharedKey")
-		if err != nil {
-			return nil, err
-		}
-		pskHex, err := wgutil.KeyToHex(pskB64)
-		if err != nil {
-			return nil, fmt.Errorf("wireguard preSharedKey: %w", err)
-		}
-
-		allowed := collectStringSlice(user["allowedIPs"])
-		if len(allowed) == 0 {
-			return nil, common.NewError("wireguard: allowedIPs required")
-		}
-
-		keepAlive, err := getOptionalUserString(user, "keepAlive")
-		if err != nil {
-			return nil, err
-		}
-
-		return serial.ToTypedMessage(&wireguard.PeerConfig{
-			PublicKey:    pubHex,
-			PreSharedKey: pskHex,
-			AllowedIps:   allowed,
-			KeepAlive:    keepAlive,
 		}), nil
 	default:
 		return nil, nil

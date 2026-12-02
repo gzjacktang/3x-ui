@@ -1466,20 +1466,10 @@ func (s *ClientService) bulkSetEnable(inboundSvc *InboundService, emails []strin
 	}
 
 	needRestart := false
-	var sidecarInbounds []struct {
-		inboundId int
-		protocol  model.Protocol
-	}
 	for inboundId, ibEmails := range emailsByInbound {
 		ibRes := s.bulkSetEnableInboundClients(inboundSvc, inboundId, ibEmails, enable)
 		if ibRes.needRestart {
 			needRestart = true
-		}
-		if ibRes.sidecar != "" {
-			sidecarInbounds = append(sidecarInbounds, struct {
-				inboundId int
-				protocol  model.Protocol
-			}{inboundId: inboundId, protocol: ibRes.sidecar})
 		}
 		for email, reason := range ibRes.perEmailSkipped {
 			if _, already := skippedReasons[email]; !already {
@@ -1512,9 +1502,6 @@ func (s *ClientService) bulkSetEnable(inboundSvc *InboundService, emails []strin
 			return nil
 		})
 	}
-	for _, sc := range sidecarInbounds {
-		applyBulkSidecar(inboundSvc, sc.inboundId, sc.protocol)
-	}
 	if trafficErr != nil {
 		return result, needRestart, trafficErr
 	}
@@ -1529,14 +1516,6 @@ func (s *ClientService) bulkSetEnable(inboundSvc *InboundService, emails []strin
 type bulkSetEnableInboundResult struct {
 	perEmailSkipped map[string]string
 	needRestart     bool
-	sidecar         model.Protocol
-}
-
-func applyBulkSidecar(inboundSvc *InboundService, inboundId int, protocol model.Protocol) {
-	defer lockInbound(inboundId).Unlock()
-	if protocol == model.MTProto {
-		inboundSvc.applyLocalMtproto(inboundId)
-	}
 }
 
 func (s *ClientService) bulkSetEnableInboundClients(inboundSvc *InboundService, inboundId int, emails []string, enable bool) bulkSetEnableInboundResult {
@@ -1667,8 +1646,6 @@ func (s *ClientService) bulkSetEnableInboundClients(inboundSvc *InboundService, 
 	if oldInbound.NodeID == nil {
 		if !push {
 			res.needRestart = true
-		} else if oldInbound.Protocol == model.MTProto {
-			res.sidecar = oldInbound.Protocol
 		} else {
 			for _, ch := range changed {
 				if enable {

@@ -17,7 +17,7 @@ import {
 } from 'antd';
 import { Controller, FormProvider, useForm, useWatch } from 'react-hook-form';
 
-import { HttpUtil, NumberFormatter, RandomUtil, SizeFormatter, Wireguard } from '@/utils';
+import { HttpUtil, NumberFormatter, RandomUtil, SizeFormatter } from '@/utils';
 import type { RealityScanResult } from '@/generated/types';
 import {
   rawInboundToFormValues,
@@ -60,12 +60,10 @@ import {
   HttpFields,
   HysteriaFields,
   MixedFields,
-  MtprotoFields,
   ShadowsocksFields,
   TunFields,
   TunnelFields,
   VlessFields,
-  WireguardFields,
 } from './protocols';
 import {
   GrpcForm,
@@ -95,7 +93,7 @@ const labelWithHint = (label: string, hint: string) => (
   </span>
 );
 
-const PROTOCOL_OPTIONS = Object.values(Protocols).map((p) => ({ value: p, label: p }));
+const PROTOCOL_OPTIONS = Object.values(Protocols).filter((p) => p !== Protocols.MTPROTO && p !== Protocols.WIREGUARD).map((p) => ({ value: p, label: p }));
 const TRAFFIC_RESETS = ['never', 'hourly', 'daily', 'weekly', 'monthly'] as const;
 const SHARE_ADDR_STRATEGIES = ['node', 'listen', 'custom'] as const;
 const SHARE_ADDR_HOSTNAME_RE = /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$/;
@@ -291,16 +289,6 @@ export default function InboundFormModal({
       setV('streamSettings.sockopt', undefined);
     }
   };
-  const wgSecretKey = useWatch({ control, name: 'settings.secretKey' });
-  const wgPubKey = typeof wgSecretKey === 'string' && wgSecretKey.length > 0
-    ? Wireguard.generateKeypair(wgSecretKey).publicKey
-    : '';
-
-  const regenInboundWg = () => {
-    const kp = Wireguard.generateKeypair();
-    setV('settings.secretKey', kp.privateKey);
-  };
-
   const matchesVlessAuth = (
     block: { id?: string; label?: string } | undefined | null,
     authId: string,
@@ -640,7 +628,6 @@ export default function InboundFormModal({
 
   const protocolTab = (
     <>
-      {protocol === Protocols.WIREGUARD && <WireguardFields wgPubKey={wgPubKey} regenInboundWg={regenInboundWg} />}
 
       {protocol === Protocols.TUN && <TunFields />}
 
@@ -649,7 +636,6 @@ export default function InboundFormModal({
       {protocol === Protocols.HTTP && <HttpFields />}
       {protocol === Protocols.MIXED && <MixedFields mixedUdpOn={mixedUdpOn} />}
 
-      {protocol === Protocols.MTPROTO && <MtprotoFields />}
 
       {protocol === Protocols.SHADOWSOCKS && <ShadowsocksFields isSSWith2022={isSSWith2022} />}
 

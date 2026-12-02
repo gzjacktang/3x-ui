@@ -15,10 +15,8 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
-	"github.com/mhsanaei/3x-ui/v3/internal/mtproto"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/netsafe"
-	wgutil "github.com/mhsanaei/3x-ui/v3/internal/util/wireguard"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 
 	"gorm.io/gorm"
@@ -150,11 +148,15 @@ func normalizeInboundShareAddressColumns(tx *gorm.DB) error {
 	return nil
 }
 
+func supportedInbounds(db *gorm.DB) *gorm.DB {
+	return db.Where("LOWER(TRIM(inbounds.protocol)) NOT IN ?", []model.Protocol{model.MTProto, model.WireGuard})
+}
+
 // GetInbounds retrieves all inbounds for a specific user with client stats.
 func (s *InboundService) GetInbounds(userId int) ([]*model.Inbound, error) {
 	db := database.GetDB()
 	var inbounds []*model.Inbound
-	err := db.Model(model.Inbound{}).Preload("ClientStats").Where("user_id = ?", userId).Order("id ASC").Find(&inbounds).Error
+	err := db.Model(model.Inbound{}).Scopes(supportedInbounds).Preload("ClientStats").Where("user_id = ?", userId).Order("id ASC").Find(&inbounds).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
@@ -197,7 +199,7 @@ func (s *InboundService) annotateLocalOriginGuid(inbounds []*model.Inbound) {
 func (s *InboundService) GetInboundsSlim(userId int) ([]*model.Inbound, error) {
 	db := database.GetDB()
 	var inbounds []*model.Inbound
-	err := db.Model(model.Inbound{}).Preload("ClientStats").Where("user_id = ?", userId).Order("id ASC").Find(&inbounds).Error
+	err := db.Model(model.Inbound{}).Scopes(supportedInbounds).Preload("ClientStats").Where("user_id = ?", userId).Order("id ASC").Find(&inbounds).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
@@ -300,10 +302,6 @@ type InboundOption struct {
 	Enable         bool   `json:"enable" example:"true"`
 	TlsFlowCapable bool   `json:"tlsFlowCapable" example:"true"`
 	SsMethod       string `json:"ssMethod"`
-	WgPublicKey    string `json:"wgPublicKey,omitempty"`
-	WgMtu          int    `json:"wgMtu,omitempty"`
-	WgDns          string `json:"wgDns,omitempty"`
-	MtprotoDomain  string `json:"mtprotoDomain,omitempty"`
 	// Hosting node; nil for this panel's own inbounds. Lets the clients
 	// page map a node filter onto inbound IDs (#4997).
 	NodeId *int `json:"nodeId,omitempty"`
@@ -336,7 +334,7 @@ func (s *InboundService) GetInboundOptions(userId int) ([]InboundOption, error) 
 		NodeId            *int   `gorm:"column:node_id"`
 		NodeAddress       string `gorm:"column:node_address"`
 	}
-	err := db.Table("inbounds").
+	err := db.Table("inbounds").Scopes(supportedInbounds).
 		Select("inbounds.id, inbounds.remark, inbounds.tag, inbounds.protocol, inbounds.port, inbounds.enable, inbounds.stream_settings, inbounds.settings, inbounds.listen, inbounds.share_addr, inbounds.share_addr_strategy, inbounds.node_id, COALESCE(nodes.address, '') AS node_address").
 		Joins("LEFT JOIN nodes ON nodes.id = inbounds.node_id").
 		Where("inbounds.user_id = ?", userId).
@@ -347,7 +345,6 @@ func (s *InboundService) GetInboundOptions(userId int) ([]InboundOption, error) 
 	}
 	out := make([]InboundOption, 0, len(rows))
 	for _, r := range rows {
-		wgPublicKey, wgMtu, wgDns := inboundWireguardHints(r.Protocol, r.Settings)
 		shareAddrStrategy := r.ShareAddrStrategy
 		if shareAddrStrategy == "node" {
 			shareAddrStrategy = ""
@@ -361,10 +358,6 @@ func (s *InboundService) GetInboundOptions(userId int) ([]InboundOption, error) 
 			Enable:            r.Enable,
 			TlsFlowCapable:    inboundCanEnableTlsFlow(r.Protocol, r.StreamSettings, r.Settings),
 			SsMethod:          inboundShadowsocksMethod(r.Protocol, r.Settings),
-			WgPublicKey:       wgPublicKey,
-			WgMtu:             wgMtu,
-			WgDns:             wgDns,
-			MtprotoDomain:     inboundMtprotoDomain(r.Protocol, r.Settings),
 			NodeId:            r.NodeId,
 			NodeAddress:       r.NodeAddress,
 			Listen:            r.Listen,
@@ -373,48 +366,6 @@ func (s *InboundService) GetInboundOptions(userId int) ([]InboundOption, error) 
 		})
 	}
 	return out, nil
-}
-
-func inboundWireguardHints(protocol string, settings string) (string, int, string) {
-	if protocol != string(model.WireGuard) || strings.TrimSpace(settings) == "" {
-		return "", 0, ""
-	}
-	var parsed struct {
-		PublicKey string `json:"publicKey"`
-		PubKey    string `json:"pubKey"`
-		SecretKey string `json:"secretKey"`
-		MTU       int    `json:"mtu"`
-		DNS       string `json:"dns"`
-	}
-	if err := json.Unmarshal([]byte(settings), &parsed); err != nil {
-		return "", 0, ""
-	}
-	publicKey := parsed.PublicKey
-	if publicKey == "" {
-		publicKey = parsed.PubKey
-	}
-	if publicKey == "" && parsed.SecretKey != "" {
-		if derived, err := wgutil.PublicKeyFromPrivate(parsed.SecretKey); err == nil {
-			publicKey = derived
-		}
-	}
-	return publicKey, parsed.MTU, parsed.DNS
-}
-
-// inboundMtprotoDomain returns the inbound-level FakeTLS default domain, used by
-// the clients UI to seed a new mtproto client's secret with the right fronting
-// hostname.
-func inboundMtprotoDomain(protocol string, settings string) string {
-	if protocol != string(model.MTProto) || strings.TrimSpace(settings) == "" {
-		return ""
-	}
-	var parsed struct {
-		FakeTLSDomain string `json:"fakeTlsDomain"`
-	}
-	if err := json.Unmarshal([]byte(settings), &parsed); err != nil {
-		return ""
-	}
-	return strings.TrimSpace(parsed.FakeTLSDomain)
 }
 
 // GetAllInbounds retrieves all inbounds with client stats.
@@ -596,133 +547,14 @@ func validateFinalMaskRealityCombo(streamSettings string) error {
 	return common.NewError("Finalmask is not supported with REALITY security — it crashes Xray-core on the first connection (see XTLS/Xray-core#6453). Remove the finalmask configuration or switch security to tls/none.")
 }
 
-// normalizeMtprotoSecret rebuilds every mtproto client's FakeTLS secret so it is
-// always valid before the row is persisted, and drops the vestigial inbound-level
-// secret and adTag: MTProto is multi-client, so mtg and every share link read
-// only the per-client values. Leaving an inbound-level secret behind is what
-// produced stale links that failed with "incorrect client random".
-func (s *InboundService) normalizeMtprotoSecret(inbound *model.Inbound) {
-	if inbound.Protocol != model.MTProto {
-		return
-	}
-	if stripped, ok := model.StripMtprotoInboundSecret(inbound.Settings); ok {
-		inbound.Settings = stripped
-	}
-	if stripped, ok := model.StripMtprotoInboundAdTag(inbound.Settings); ok {
-		inbound.Settings = stripped
-	}
-	if healed, ok := model.HealMtprotoClientSecrets(inbound.Settings); ok {
-		inbound.Settings = healed
-	}
-}
-
-// mtprotoRoutesThroughXray reports whether an mtproto inbound is configured to
-// egress through the core's router (the loopback SOCKS bridge in §xray.go).
-func mtprotoRoutesThroughXray(inbound *model.Inbound) bool {
-	if inbound == nil || inbound.Protocol != model.MTProto {
-		return false
-	}
-	var parsed struct {
-		RouteThroughXray bool `json:"routeThroughXray"`
-	}
-	if err := json.Unmarshal([]byte(inbound.Settings), &parsed); err != nil {
-		return false
-	}
-	return parsed.RouteThroughXray
-}
-
-func settingsRouteXrayPort(parsed map[string]any) int {
-	switch v := parsed["routeXrayPort"].(type) {
-	case float64:
-		return int(v)
-	case int:
-		return v
-	case json.Number:
-		if n, err := v.Int64(); err == nil {
-			return int(n)
-		}
-	}
-	return 0
-}
-
-func parseRouteXrayPort(settings string) int {
-	if settings == "" {
-		return 0
-	}
-	var parsed map[string]any
-	if err := json.Unmarshal([]byte(settings), &parsed); err != nil {
-		return 0
-	}
-	return settingsRouteXrayPort(parsed)
-}
-
-// normalizeMtprotoXrayPort guarantees a routed mtproto inbound carries a stable
-// loopback egress port in its settings, so the generated Xray SOCKS bridge and
-// the mtg sidecar agree on where mtg dials out. The port is backend-owned: it is
-// allocated once when routing is first enabled and preserved across edits
-// (carried over from oldSettings, which wins over any value the client echoed
-// back). When routing is off it — together with the now-inert outbound
-// selection — is stripped so a disabled bridge leaves nothing stale behind.
-//
-// It returns an error when an egress port cannot be allocated or persisted, so
-// the caller refuses the save rather than storing a routed-but-portless inbound,
-// which would otherwise route no traffic and have its mtg metrics skipped (see
-// mtproto_job) — silently losing its accounting.
-func (s *InboundService) normalizeMtprotoXrayPort(inbound *model.Inbound, oldSettings string) error {
-	if inbound.Protocol != model.MTProto {
-		return nil
-	}
-	var parsed map[string]any
-	if err := json.Unmarshal([]byte(inbound.Settings), &parsed); err != nil || parsed == nil {
-		return nil
-	}
-	routed, _ := parsed["routeThroughXray"].(bool)
-	if !routed {
-		_, hadPort := parsed["routeXrayPort"]
-		_, hadTag := parsed["outboundTag"]
-		if !hadPort && !hadTag {
-			return nil
-		}
-		delete(parsed, "routeXrayPort")
-		delete(parsed, "outboundTag")
-		if bs, err := json.MarshalIndent(parsed, "", "  "); err == nil {
-			inbound.Settings = string(bs)
-		} else {
-			logger.Warning("mtproto: failed to marshal settings after disabling routing:", err)
-		}
-		return nil
-	}
-
-	// Prefer the already-stored port (carried across edits), then any value the
-	// client sent, then allocate a fresh one.
-	port := parseRouteXrayPort(oldSettings)
-	if port <= 0 {
-		port = settingsRouteXrayPort(parsed)
-	}
-	if port <= 0 {
-		allocated, err := mtproto.FreeLocalPort()
-		if err != nil {
-			return common.NewError("mtproto: could not allocate an Xray egress port:", err)
-		}
-		port = allocated
-	}
-	if settingsRouteXrayPort(parsed) == port {
-		return nil
-	}
-	parsed["routeXrayPort"] = port
-	bs, err := json.MarshalIndent(parsed, "", "  ")
-	if err != nil {
-		return common.NewError("mtproto: could not persist the Xray egress port:", err)
-	}
-	inbound.Settings = string(bs)
-	return nil
-}
-
 // AddInbound creates a new inbound configuration.
 // It validates port uniqueness, client email uniqueness, and required fields,
 // then saves the inbound to the database and optionally adds it to the running Xray instance.
 // Returns the created inbound, whether Xray needs restart, and any error.
 func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, bool, error) {
+	if inbound.Protocol.RemovedInbound() {
+		return inbound, false, fmt.Errorf("unsupported inbound protocol %q", inbound.Protocol)
+	}
 	inbound.Id = 0
 	if err := normalizeVlessFallbacks(inbound); err != nil {
 		return inbound, false, err
@@ -733,10 +565,6 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 		return inbound, false, err
 	}
 	if err := validateXhttpDownload(inbound.StreamSettings); err != nil {
-		return inbound, false, err
-	}
-	s.normalizeMtprotoSecret(inbound)
-	if err := s.normalizeMtprotoXrayPort(inbound, ""); err != nil {
 		return inbound, false, err
 	}
 	inbound.SubSortIndex = normalizeSubSortIndex(inbound.SubSortIndex)
@@ -819,17 +647,6 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 			if client.Auth == "" {
 				return inbound, false, common.NewError("empty client ID")
 			}
-		case "wireguard":
-			if client.PublicKey == "" {
-				return inbound, false, common.NewError("wireguard client requires a key")
-			}
-		case "mtproto":
-			if client.Secret == "" {
-				return inbound, false, common.NewError("mtproto client requires a secret")
-			}
-			if client.AdTag != "" && !model.ValidMtprotoAdTag(client.AdTag) {
-				return inbound, false, common.NewError("mtproto client ad tag must be 32 hex characters")
-			}
 		default:
 			if client.ID == "" {
 				return inbound, false, common.NewError("empty client ID")
@@ -911,16 +728,8 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 	if err != nil {
 		return inbound, false, err
 	}
-	noteLocalMtprotoConfig(inbound)
 	if postCommitApply != nil {
 		postCommitApply()
-	}
-
-	// A routed mtproto inbound is not an Xray inbound itself, so the runtime
-	// push above only (re)starts the mtg sidecar. The egress SOCKS bridge lives
-	// in the generated config, so force a regen to wire it in.
-	if mtprotoRoutesThroughXray(inbound) {
-		needRestart = true
 	}
 
 	return inbound, needRestart, err
@@ -1008,10 +817,6 @@ func (s *InboundService) DelInbound(id int) (bool, error) {
 			}
 		}
 	}
-	// Drop the egress SOCKS bridge a routed mtproto inbound left in the config.
-	if mtprotoRoutesThroughXray(&ib) {
-		needRestart = true
-	}
 	return needRestart, nil
 }
 
@@ -1059,7 +864,7 @@ func (s *InboundService) GetInbound(id int) (*model.Inbound, error) {
 func (s *InboundService) GetInboundDetail(id int) (*model.Inbound, error) {
 	db := database.GetDB()
 	inbound := &model.Inbound{}
-	err := db.Model(model.Inbound{}).Preload("ClientStats").First(inbound, id).Error
+	err := db.Model(model.Inbound{}).Scopes(supportedInbounds).Preload("ClientStats").First(inbound, id).Error
 	if err != nil {
 		return nil, err
 	}
@@ -1072,6 +877,9 @@ func (s *InboundService) SetInboundEnable(id int, enable bool) (bool, error) {
 	inbound, err := s.GetInbound(id)
 	if err != nil {
 		return false, err
+	}
+	if enable && inbound.Protocol.RemovedInbound() {
+		return false, fmt.Errorf("unsupported inbound protocol %q", inbound.Protocol)
 	}
 	if inbound.Enable == enable {
 		return false, nil
@@ -1112,10 +920,6 @@ func (s *InboundService) SetInboundEnable(id int, enable bool) (bool, error) {
 		return false, nil
 	}
 
-	if mtprotoRoutesThroughXray(inbound) {
-		needRestart = true
-	}
-
 	if !push {
 		return true, nil
 	}
@@ -1142,6 +946,9 @@ func (s *InboundService) SetInboundEnable(id int, enable bool) (bool, error) {
 }
 
 func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, bool, error) {
+	if inbound.Protocol.RemovedInbound() {
+		return inbound, false, fmt.Errorf("unsupported inbound protocol %q", inbound.Protocol)
+	}
 	// Normalize streamSettings based on protocol
 	s.normalizeStreamSettings(inbound)
 	if err := validateFinalMaskRealityCombo(inbound.StreamSettings); err != nil {
@@ -1150,7 +957,6 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	if err := validateXhttpDownload(inbound.StreamSettings); err != nil {
 		return inbound, false, err
 	}
-	s.normalizeMtprotoSecret(inbound)
 	inbound.SubSortIndex = normalizeSubSortIndex(inbound.SubSortIndex)
 
 	oldInbound, err := s.GetInbound(inbound.Id)
@@ -1170,15 +976,6 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	}
 	if conflict != nil {
 		return inbound, false, common.NewError(conflict.String())
-	}
-
-	// Capture the pre-edit protocol and routing state before oldInbound is
-	// overwritten with the new values further down, then ensure a routed
-	// inbound keeps a stable egress port (reusing the one already stored).
-	oldProtocol := oldInbound.Protocol
-	oldRoutedMtproto := mtprotoRoutesThroughXray(oldInbound)
-	if err := s.normalizeMtprotoXrayPort(inbound, oldInbound.Settings); err != nil {
-		return inbound, false, err
 	}
 
 	tag := oldInbound.Tag
@@ -1272,33 +1069,6 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 			}
 			if !push {
 				needRestart = true
-			} else if oldProtocol == model.MTProto || oldInbound.Protocol == model.MTProto {
-				oldSnapshot := *oldInbound
-				oldSnapshot.Tag = tag
-				oldSnapshot.Protocol = oldProtocol
-				payload := oldInbound
-				pushable := true
-				if inbound.Enable {
-					if built, err2 := s.buildRuntimeInboundForAPI(tx, oldInbound); err2 == nil {
-						payload = built
-					} else {
-						logger.Debug("Unable to prepare runtime inbound config:", err2)
-						pushable = false
-					}
-				}
-				newProtocolIsMtproto := oldInbound.Protocol == model.MTProto
-				if pushable {
-					postCommitApply = func() {
-						if err2 := rt.UpdateInbound(context.Background(), &oldSnapshot, payload); err2 == nil {
-							logger.Debug("Updated inbound applied on", rt.Name(), ":", oldInbound.Tag)
-						} else {
-							logger.Debug("Unable to update inbound on", rt.Name(), ":", err2)
-							if !newProtocolIsMtproto {
-								needRestart = true
-							}
-						}
-					}
-				}
 			} else {
 				oldSnapshot := *oldInbound
 				oldSnapshot.Tag = tag
@@ -1351,18 +1121,11 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 				return err
 			}
 		}
-		// (Re)generate the Xray config whenever routing was or is now enabled, so
-		// the egress SOCKS bridge is added, moved, or dropped to match the new
-		// settings.
-		if mtprotoRoutesThroughXray(inbound) || oldRoutedMtproto {
-			needRestart = true
-		}
 		return nil
 	})
 	if txErr != nil {
 		return inbound, false, txErr
 	}
-	noteLocalMtprotoConfig(oldInbound)
 	if postCommitApply != nil {
 		postCommitApply()
 	}

@@ -316,6 +316,9 @@ func (s *ClientService) addInboundClient(inboundSvc *InboundService, data *model
 	if err != nil {
 		return false, err
 	}
+	if oldInbound.Protocol.RemovedInbound() {
+		return false, common.NewError("unsupported inbound protocol:", oldInbound.Protocol)
+	}
 
 	existingClients, err := inboundSvc.GetClients(oldInbound)
 	if err != nil {
@@ -355,12 +358,6 @@ func (s *ClientService) addInboundClient(inboundSvc *InboundService, data *model
 		interfaceClients = keptWire
 	}
 
-	if oldInbound.Protocol == model.WireGuard {
-		if dErr := defaultWireguardClients(existingClients, clients, interfaceClients); dErr != nil {
-			return false, dErr
-		}
-	}
-
 	for _, client := range clients {
 		if strings.TrimSpace(client.Email) == "" {
 			return false, common.NewError("client email is required")
@@ -377,17 +374,6 @@ func (s *ClientService) addInboundClient(inboundSvc *InboundService, data *model
 		case "hysteria":
 			if client.Auth == "" {
 				return false, common.NewError("empty client ID")
-			}
-		case "wireguard":
-			if client.PublicKey == "" {
-				return false, common.NewError("wireguard client requires a key")
-			}
-		case "mtproto":
-			if client.Secret == "" {
-				return false, common.NewError("mtproto client requires a secret")
-			}
-			if client.AdTag != "" && !model.ValidMtprotoAdTag(client.AdTag) {
-				return false, common.NewError("mtproto client ad tag must be 32 hex characters")
 			}
 		default:
 			if client.ID == "" {
@@ -461,8 +447,6 @@ func (s *ClientService) addInboundClient(inboundSvc *InboundService, data *model
 	if oldInbound.NodeID == nil {
 		if !push {
 			needRestart = true
-		} else if oldInbound.Protocol == model.MTProto {
-			inboundSvc.applyLocalMtproto(oldInbound.Id)
 		} else {
 			for _, client := range clients {
 				if len(client.Email) == 0 {
@@ -528,6 +512,9 @@ func (s *ClientService) UpdateInboundClient(inboundSvc *InboundService, data *mo
 	if err != nil {
 		return false, err
 	}
+	if oldInbound.Protocol.RemovedInbound() {
+		return false, common.NewError("unsupported inbound protocol:", oldInbound.Protocol)
+	}
 
 	oldClients, err := inboundSvc.GetClients(oldInbound)
 	if err != nil {
@@ -582,48 +569,6 @@ func (s *ClientService) UpdateInboundClient(inboundSvc *InboundService, data *mo
 		}
 	}
 
-	// WireGuard keys are never rotated by an edit: when the incoming payload omits
-	// them (a metadata-only change), carry the stored credentials forward so the
-	// settings JSON and the running peer keep the client's identity.
-	if oldInbound.Protocol == model.WireGuard && clientIndex >= 0 && clientIndex < len(oldClients) {
-		old := oldClients[clientIndex]
-		if clients[0].PrivateKey == "" {
-			clients[0].PrivateKey = old.PrivateKey
-		}
-		if clients[0].PublicKey == "" {
-			clients[0].PublicKey = old.PublicKey
-		}
-		if len(clients[0].AllowedIPs) == 0 {
-			clients[0].AllowedIPs = old.AllowedIPs
-		} else {
-			normalized, nErr := normalizeWireguardAllowedIPs(clients[0].AllowedIPs)
-			if nErr != nil {
-				return false, nErr
-			}
-			if len(normalized) == 0 {
-				clients[0].AllowedIPs = old.AllowedIPs
-			} else {
-				peers := make([]string, 0, len(oldClients))
-				for i := range oldClients {
-					if i == clientIndex {
-						continue
-					}
-					peers = append(peers, oldClients[i].AllowedIPs...)
-				}
-				if hit := wireguardAllowedIPsCollision(normalized, peers); hit != "" {
-					return false, common.NewError("wireguard: allowedIPs entry already used by another client:", hit)
-				}
-				clients[0].AllowedIPs = normalized
-			}
-		}
-		if clients[0].PreSharedKey == "" {
-			clients[0].PreSharedKey = old.PreSharedKey
-		}
-		if clients[0].KeepAlive == 0 {
-			clients[0].KeepAlive = old.KeepAlive
-		}
-	}
-
 	var oldSettings map[string]any
 	err = json.Unmarshal([]byte(oldInbound.Settings), &oldSettings)
 	if err != nil {
@@ -661,17 +606,6 @@ func (s *ClientService) UpdateInboundClient(inboundSvc *InboundService, data *mo
 			}
 			if v, ok2 := newMap["subId"].(string); ok2 {
 				clients[0].SubID = v
-			}
-			if oldInbound.Protocol == model.WireGuard {
-				newMap["privateKey"] = clients[0].PrivateKey
-				newMap["publicKey"] = clients[0].PublicKey
-				newMap["allowedIPs"] = clients[0].AllowedIPs
-				if clients[0].PreSharedKey != "" {
-					newMap["preSharedKey"] = clients[0].PreSharedKey
-				}
-				if clients[0].KeepAlive > 0 {
-					newMap["keepAlive"] = clients[0].KeepAlive
-				}
 			}
 			if oldClientMap != nil && sameClientConfigExceptUpdatedAt(oldClientMap, newMap) {
 				if v, ok2 := oldClientMap["updated_at"]; ok2 {
@@ -825,8 +759,6 @@ func (s *ClientService) UpdateInboundClient(inboundSvc *InboundService, data *mo
 		if oldInbound.NodeID == nil {
 			if !push {
 				needRestart = true
-			} else if oldInbound.Protocol == model.MTProto {
-				inboundSvc.applyLocalMtproto(oldInbound.Id)
 			} else {
 				if oldClients[clientIndex].Enable {
 					err1 := rt.RemoveUser(context.Background(), oldInbound, oldEmail)
@@ -994,12 +926,7 @@ func (s *ClientService) DelInboundClientByEmail(inboundSvc *InboundService, inbo
 	// inbound's runtime even when the same email survives in another inbound.
 	if len(email) > 0 {
 		if oldInbound.NodeID == nil {
-			if oldInbound.Protocol == model.MTProto {
-				// mtg serves the full secret set, so any client delete re-applies
-				// it (removing the last client stops the sidecar) regardless of the
-				// client's enable state.
-				inboundSvc.applyLocalMtproto(oldInbound.Id)
-			} else if needApiDel {
+			if needApiDel {
 				// Local inbound: a disabled client isn't in the running Xray, so only
 				// a live one (needApiDel) needs an API removal.
 				if !push {

@@ -149,3 +149,7 @@ CI 验证：发版提交在打 `v3.6.5` 标签前执行完整 Linux CI。
 - **mKCP 低 MTU 与 XHTTP 独立下载端点**：mKCP 表单与校验将 MTU 下限从 `576` 放宽至 `21`（适配 XDNS Finalmask 小包场景）；入站与出站 XHTTP 支持配置独立下载通道 `downloadSettings`（兼容 `extra` 包装展开、稀疏 `xmux`、分享链接导出导入、保存前校验传输/地址/端口/REALITY 公钥与 `shortId`/uTLS 指纹，并在入站保存时同步会话与 Padding 规则到下载侧）。
 
 CI 验证：功能提交 `9692976f` 的 [Linux CI](https://github.com/gzjacktang/3x-ui/actions/runs/46341614819) 8 项全部通过（`go-test`、`race`、`golangci`、`govulncheck`、`postgres-durable-first`、`codegen`、`fuzz-smoke`、`frontend`），[滚动构建](https://github.com/gzjacktang/3x-ui/actions/runs/46341614894) 成功；本发版提交将在打 `v3.6.6` 标签前再跑一轮完整 Linux CI。
+
+## v3.6.7（2026-12-02）
+
+移除 LDAP 登录和用户同步、MTProto 管理器及安装包中的 mtg。WireGuard 只保留出站，支持 WARP 分流。旧 MTProto 和 WireGuard 入站记录在数据库初始化时停用。面板和自定义 Xray 模板均拒绝新增这两类入站，读取旧模板时也会过滤它们。升级前使用 LDAP 的管理员应确认本地账号密码可登录。

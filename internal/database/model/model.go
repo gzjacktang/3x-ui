@@ -16,6 +16,14 @@ import (
 // Protocol represents the protocol type for Xray inbounds.
 type Protocol string
 
+func (p Protocol) RemovedInbound() bool {
+	switch strings.ToLower(strings.TrimSpace(string(p))) {
+	case "wireguard", "mtproto":
+		return true
+	}
+	return false
+}
+
 // Protocol constants for different Xray inbound protocols.
 // Hysteria v2 is not a distinct protocol — it is plain "hysteria"
 // with streamSettings.version = 2. The share-link URI scheme
@@ -60,7 +68,7 @@ type Inbound struct {
 	// Xray configuration fields
 	Listen            string   `json:"listen" form:"listen"`
 	Port              int      `json:"port" form:"port" validate:"gte=0,lte=65535" example:"443"`
-	Protocol          Protocol `json:"protocol" form:"protocol" validate:"required,oneof=vmess vless trojan shadowsocks wireguard hysteria http mixed tunnel tun mtproto" example:"vless"`
+	Protocol          Protocol `json:"protocol" form:"protocol" validate:"required,oneof=vmess vless trojan shadowsocks hysteria http mixed tunnel tun" example:"vless"`
 	Settings          string   `json:"settings" form:"settings"`
 	StreamSettings    string   `json:"streamSettings" form:"streamSettings"`
 	Tag               string   `json:"tag" form:"tag" gorm:"unique" example:"in-443-tcp"`

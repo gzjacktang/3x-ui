@@ -39,10 +39,10 @@ func TestGetAllSettingViewRedactsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.TwoFactorToken != "" || view.LdapPassword != "" {
+	if view.TwoFactorToken != "" {
 		t.Fatalf("settings view leaked secrets: %#v", view)
 	}
-	if !view.HasTwoFactorToken || !view.HasLdapPassword || !view.HasApiToken {
+	if !view.HasTwoFactorToken || !view.HasApiToken {
 		t.Fatalf("settings view did not report configured secret flags: %#v", view)
 	}
 }
@@ -65,11 +65,8 @@ func TestUpdateAllSettingPreservesRedactedSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := &view.AllSetting
-	if err := s.UpdateAllSetting(settings, SecretClears{}); err != nil {
+	if err := s.UpdateAllSetting(settings); err != nil {
 		t.Fatal(err)
-	}
-	if got, _ := s.GetLdapPassword(); got != "ldap-secret" {
-		t.Fatalf("ldap password = %q, want preserved secret", got)
 	}
 	if got, _ := s.GetTwoFactorToken(); got != "JBSWY3DPEHPK3PXP" {
 		t.Fatalf("2fa token = %q, want preserved secret", got)
@@ -104,7 +101,7 @@ func TestUpdateAllSettingTwoFactorSecret(t *testing.T) {
 			settings := &view.AllSetting
 			settings.TwoFactorEnable = true
 			settings.TwoFactorToken = tc.submitted
-			err = s.UpdateAllSetting(settings, SecretClears{})
+			err = s.UpdateAllSetting(settings)
 			if tc.wantErr == "" && err != nil {
 				t.Fatalf("UpdateAllSetting error = %v, want nil", err)
 			}
@@ -115,33 +112,6 @@ func TestUpdateAllSettingTwoFactorSecret(t *testing.T) {
 				t.Fatalf("stored 2FA secret = %q, want %q", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestUpdateAllSettingClearsFlaggedSecrets(t *testing.T) {
-	setupSettingTestDB(t)
-	s := &SettingService{}
-	if err := s.saveSetting("ldapPassword", "ldap-secret"); err != nil {
-		t.Fatal(err)
-	}
-
-	view, err := s.GetAllSettingView()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.UpdateAllSetting(&view.AllSetting, SecretClears{LdapPassword: true}); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := s.GetLdapPassword(); got != "" {
-		t.Fatalf("ldap password = %q, want cleared", got)
-	}
-
-	view, err = s.GetAllSettingView()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if view.HasLdapPassword {
-		t.Fatal("hasLdapPassword must report false after clearing")
 	}
 }
 

@@ -364,7 +364,6 @@ update_x-ui() {
     fi
     [[ -s "$candidate/$unit_name" ]] || _fail "The archive is missing $unit_name."
     chmod +x "$candidate/x-ui" "$candidate/x-ui.sh" "$candidate/bin/xray-linux-amd64"
-    if [[ -f "$candidate/bin/mtg-linux-amd64" ]]; then chmod +x "$candidate/bin/mtg-linux-amd64"; fi
     [[ ! -e "$candidate/bin/config.json" ]] || _fail "The archive must not contain a runtime config.json."
 
     local candidate_xray_sha preserved_xray=0 kept_by_env=0 installed_xray_sha installed_xray_ver
@@ -393,6 +392,7 @@ update_x-ui() {
     fi
     # Copy the new program/resources without removing custom bin files, database
     # stores or certificate paths. The archive does not contain runtime config.json.
+    rm -f -- "$xui_folder/bin/mtg-linux-amd64" || _fail "Cannot remove retired MTProto executable."
     cp -a "$candidate/." "$xui_folder/" || _fail "Cannot install the new program files."
     if [[ "$preserved_xray" -eq 0 ]]; then
         rm -f -- "$xui_folder/bin/xray-manual.sha256"

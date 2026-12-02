@@ -18,7 +18,6 @@ func TestJobCadencesAreValidCronSpecs(t *testing.T) {
 		"cadenceXrayRunning":  cadenceXrayRunning,
 		"cadenceXrayRestart":  cadenceXrayRestart,
 		"cadenceXrayTraffic":  cadenceXrayTraffic,
-		"cadenceMtproto":      cadenceMtproto,
 		"cadenceClientIPScan": cadenceClientIPScan,
 	}
 	for name, spec := range cadences {

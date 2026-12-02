@@ -256,7 +256,7 @@ func TestPanelListenerCannotMoveOntoAnInbound(t *testing.T) {
 			t.Fatalf("GetAllSetting: %v", err)
 		}
 		all.WebPort = 443
-		err = s.UpdateAllSetting(all, SecretClears{})
+		err = s.UpdateAllSetting(all)
 		want := "the panel's web listener cannot use port 443: it is already used by inbound 'office tunnel' (#1) on *"
 		if err == nil || err.Error() != want {
 			t.Fatalf("UpdateAllSetting error = %v, want %q", err, want)

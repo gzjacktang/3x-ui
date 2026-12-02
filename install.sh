@@ -1541,7 +1541,6 @@ install_x-ui() {
         # Kill any leftover mtg (MTProto) sidecars. x-ui runs them outside its own
         # lifecycle, so on Linux a stale one can survive the stop and keep holding
         # an inbound port with an outdated secret, silently breaking new clients.
-        # The freshly installed panel respawns a clean mtg per inbound on start.
         pkill -f 'mtg-linux-[^ ]* run ' > /dev/null 2>&1 || true
         rm ${xui_folder}/ -rf
     fi
@@ -1566,7 +1565,6 @@ install_x-ui() {
     chmod +x x-ui.sh
 
     chmod +x x-ui bin/xray-linux-amd64
-    if [[ -f bin/mtg-linux-amd64 ]]; then chmod +x bin/mtg-linux-amd64; fi
     sha256sum bin/xray-linux-amd64 | awk '{print tolower($1) "  xray-linux-amd64"}' > bin/xray-bundled.sha256
     chmod 644 bin/xray-bundled.sha256
     rm -f -- bin/xray-manual.sha256

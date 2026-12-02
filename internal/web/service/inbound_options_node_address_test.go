@@ -25,8 +25,8 @@ func TestGetInboundOptions_NodeAddress(t *testing.T) {
 		Enable:   true,
 		Listen:   "0.0.0.0",
 		Port:     51820,
-		Protocol: model.WireGuard,
-		Settings: `{"clients":[],"secretKey":"QGVlb2dXc1ZTWGw0ZXBzZndsWmtMaUM5MUlNYjBHWFdYbz0="}`,
+		Protocol: model.Hysteria,
+		Settings: `{"clients":[]}`,
 		NodeID:   &node.Id,
 	}
 	localInbound := &model.Inbound{

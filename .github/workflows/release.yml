@@ -80,14 +80,7 @@ jobs:
           mv xray xray-linux-amd64
           curl -fL $CURL_RETRY -O https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat
           curl -fL $CURL_RETRY -O https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat
-          MTG_MULTI_VER=$(curl -sf $CURL_RETRY -o /dev/null -w '%{redirect_url}' https://github.com/mhsanaei/mtg-multi/releases/latest | sed -n 's#.*/releases/tag/##p')
-          [ -n "$MTG_MULTI_VER" ] || { echo "Cannot resolve mtg-multi version" >&2; exit 1; }
-          MTG_PKG="mtg-multi-${MTG_MULTI_VER#v}-linux-amd64"
-          curl -fL $CURL_RETRY -O "https://github.com/mhsanaei/mtg-multi/releases/download/${MTG_MULTI_VER}/${MTG_PKG}.tar.gz"
-          tar -xzf "${MTG_PKG}.tar.gz"
-          mv "${MTG_PKG}/mtg-multi" mtg-linux-amd64
-          rm -r "${MTG_PKG}" "${MTG_PKG}.tar.gz"
-          chmod +x xray-linux-amd64 mtg-linux-amd64
+          chmod +x xray-linux-amd64
 
       - name: Package with SHA-256
         run: |

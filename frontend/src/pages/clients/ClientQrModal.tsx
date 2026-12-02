@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Collapse, Modal, Spin, Tag } from 'antd';
+import { Collapse, Modal, Spin } from 'antd';
 import { isPostQuantumLink } from '@/lib/xray/inbound-link';
 import { loadClientShareLinks } from '@/lib/clients/share-links';
 import { LinkTags, linkMetaText, parseLinkParts } from '@/lib/xray/link-label';
 import { QrPanel } from '@/pages/inbounds/qr';
 import type { ClientRecord, InboundOption } from '@/hooks/useClients';
-import { buildWireguardClientConfig, findWireguardInbound, isWireguardClient } from './wireguardConfig';
 
 interface ClientQrModalProps {
   open: boolean;
@@ -25,13 +24,7 @@ export default function ClientQrModal({
   const [links, setLinks] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
 
-  const wgInbound = useMemo(() => findWireguardInbound(client, inboundsById), [client, inboundsById]);
-  const wgConfigText = useMemo(() => {
-    if (!client || !wgInbound || !isWireguardClient(client)) return '';
-    return buildWireguardClientConfig(client, wgInbound, window.location.hostname, '');
-  }, [client, wgInbound]);
-
-  const hasAnything = !!wgConfigText || links.length > 0;
+  const hasAnything = links.length > 0;
 
   useEffect(() => {
     if (!open || !client) {
@@ -76,21 +69,8 @@ export default function ClientQrModal({
         ),
       });
     });
-    if (wgConfigText) {
-      out.push({
-        key: 'wg-config',
-        label: <Tag color="cyan" style={{ margin: 0 }}>{t('pages.clients.wireguardConfig')}</Tag>,
-        children: (
-          <QrPanel
-            value={wgConfigText}
-            remark={client?.email || 'peer'}
-            downloadName={`${client?.email || 'peer'}.conf`}
-          />
-        ),
-      });
-    }
     return out;
-  }, [wgConfigText, links, client?.email, t]);
+  }, [links, client?.email, t]);
 
   useEffect(() => {
     if (!open) {

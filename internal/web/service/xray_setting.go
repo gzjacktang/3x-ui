@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
+	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
@@ -54,6 +55,9 @@ func (s *XraySettingService) CheckXrayConfig(XrayTemplateConfig string) error {
 		return err
 	}
 	for _, inbound := range xrayConfig.InboundConfigs {
+		if model.Protocol(inbound.Protocol).RemovedInbound() {
+			return common.NewError("unsupported inbound protocol:", inbound.Protocol)
+		}
 		if err := xray.CheckStreamBuildCost([]byte(inbound.StreamSettings)); err != nil {
 			return common.NewError("xray template inbound \""+inbound.Tag+"\":", err)
 		}

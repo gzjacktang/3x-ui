@@ -114,7 +114,6 @@ func (s *ClientService) BulkResetTraffic(inboundSvc *InboundService, emails []st
 	if err != nil {
 		return 0, err
 	}
-	inboundSvc.resetAllMtprotoQuotas()
 	if err := s.restoreResetClients(inboundSvc, restore); err != nil {
 		return int(affected), err
 	}
@@ -129,7 +128,6 @@ func (s *ClientService) ResetAllClientTraffics(inboundSvc *InboundService, id in
 		return err
 	})
 	if err == nil {
-		inboundSvc.resetAllMtprotoQuotas()
 		return s.restoreResetClients(inboundSvc, restore)
 	}
 	return err
@@ -228,7 +226,6 @@ func (s *ClientService) ResetAllTraffics() (bool, error) {
 		return false, err
 	}
 	inboundSvc := &InboundService{}
-	inboundSvc.resetAllMtprotoQuotas()
 	if err := s.restoreResetClients(inboundSvc, restore); err != nil {
 		return affected > 0, err
 	}
