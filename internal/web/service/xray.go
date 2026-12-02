@@ -439,11 +439,6 @@ func routingTagIsBalancer(routing map[string]any, tag string) bool {
 	return false
 }
 
-// mtprotoEgressSocksSettings is the loopback SOCKS server a routed mtproto
-// inbound exposes for its mtg sidecar to dial Telegram through. mtg makes plain
-// TCP connections, so UDP is left off (matching the panel egress bridge).
-const mtprotoEgressSocksSettings = `{"auth":"noauth","udp":false}`
-
 // ensureAPIServices guarantees the gRPC services the panel depends on are
 // listed in the generated config's api block: HandlerService and StatsService
 // have always been required for inbound/user management and traffic polling,

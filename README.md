@@ -36,7 +36,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/3x-ui/main/install.
 **安装 / 升级到指定版本：**
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/3x-ui/main/install.sh) v3.6.7
+bash <(curl -Ls https://raw.githubusercontent.com/gzjacktang/3x-ui/main/install.sh) v3.6.8
 ```
 
 **安装 / 升级滚动开发版（`dev-latest`，逐提交测试构建，不推荐日常使用）：**
@@ -106,7 +106,7 @@ XUI_FORCE_BUNDLED_XRAY=1 bash <(curl -Ls https://raw.githubusercontent.com/gzjac
 
 升级包含一次旧会话密钥轮换，已有账号和密码不变，但需要重新登录。Freedom、DNS、WireGuard/WARP、XDNS 旧配置会按当前内核语义迁移。数据库迁移失败时更新会中止并保持服务停止，不会自动回滚数据库；请保留升级前备份。
 
-### 近期更新与选择性升级（至 `v3.6.7`）
+### 近期更新与选择性升级（至 `v3.6.8`）
 
 - v3.6.7 移除 LDAP 登录与同步、MTProto 和 WireGuard 入站。升级会停用已有的这两类入站，原始记录保留在数据库中。使用 LDAP 的管理员请先确认本地面板密码可用。WireGuard 出站继续支持 WARP 分流。
 - 选择性同步上游 `v3.12.0` 核心修复：Xray 启动与面板监听端口冲突预检、热更新中断自动回退重启、域名大小写与尾点归一化、不可信 Proxy Protocol 来源防误封与 Fail2Ban `3x-ipl` jail 自检回退、流量采样收据幂等防丢数与大入站保存加速、移除/到期客户端残留会话清理、WireGuard 密钥保留、mKCP 低 MTU（`>=21`）及 XHTTP 独立下载端点（`downloadSettings`）。
